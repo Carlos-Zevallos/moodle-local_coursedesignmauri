@@ -146,21 +146,6 @@ $string['pluginsettings'] = 'Configurar logos (Ajustes)';
 $string['logosstatusenabledmsg'] = 'Se habilitaron los recuadros de logos en la bienvenida.';
 $string['logosstatusdisabledmsg'] = 'Se deshabilitaron los recuadros de logos en la bienvenida.';
 
-$string['trialfreemodetitle'] = 'Modo gratuito (2 meses)';
-$string['trialfreeday1notice'] = 'Está en modo gratuito por 2 meses. Le quedan {$a->days} días de uso gratis. Fecha aproximada de renovación: {$a->date}.';
-$string['trialnearexpirynotice'] = 'Su período gratuito de 2 meses está próximo a terminar (quedan {$a->days} días, fecha aproximada de renovación: {$a->date}). Compre el servicio (costo único de 20) para evitar el bloqueo de las configuraciones.';
-$string['trialnoticetitle'] = 'Aviso de servicio';
-$string['trialnoticestructure'] = 'Finalizó el período gratuito de 2 meses (fecha aproximada de renovación: {$a}). Compre el servicio (costo único de 20) para desbloquear la configuración de estructura del curso.';
-$string['trialnoticewelcome'] = 'Finalizó el período gratuito de 2 meses (fecha aproximada de renovación: {$a}). Compre el servicio (costo único de 20) para desbloquear la configuración del anuncio inicial.';
-$string['errortrialexpiredlocked'] = 'El período gratuito de 2 meses ha finalizado. Las configuraciones de estructura del curso y anuncio inicial están bloqueadas hasta adquirir el servicio (costo único de 20).';
-$string['backtocourse'] = 'Volver al curso';
-$string['licensestatustrial'] = 'Período de uso gratuito activo: quedan {$a->days} días (fecha aproximada de renovación: {$a->date}).';
-$string['licensestatusactive'] = 'Licencia activada (costo único de 20 registrado).';
-$string['activatelicense'] = 'Activar licencia (costo único: 20)';
-$string['deactivatelicense'] = 'Volver a modo de prueba';
-$string['licenseactivatedmsg'] = 'Licencia activada correctamente.';
-$string['licensedeactivatedmsg'] = 'Se restableció el modo de prueba de 2 meses.';
-
 $string['defaultsyllabustitle'] = 'Sílabo';
 $string['defaultsyllabusintro'] = '<p>Descargue el sílabo oficial del curso. <strong>(Docente: edite este recurso para cargar o actualizar el archivo del sílabo.)</strong></p>';
 

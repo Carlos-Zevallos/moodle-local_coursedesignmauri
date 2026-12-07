@@ -21,22 +21,21 @@ A Moodle local plugin (`local_coursedesignmauri`) that enables teachers, course 
    - **Multiple teachers (> 1 active `editingteacher` / `teacher` enrolled)**:
      - Displays only **Tabs by teacher** and **Tiles by teacher** structure options.
      - Inside each teacher tab/tile, lets you choose **By weeks** (17 automatic weeks) or **By units** (4 units by default).
-     - Displays only the teacher's full name on each main tab/tile and ensures all week/unit sections start clean of Announcements (`Avisos`) and leftover resources.
+     - Displays only the teacher's full name on each main tab/tile.
 
-3. **Editable Welcome Banner with Optional Drag-and-Drop Logo Slots**
+3. **Non-Destructive Course Updates (Preserves Existing Content)**
+   - Applying a template updates section names/formats and adds or updates the welcome announcement and Syllabus resource in Section 0 without deleting existing activities, student submissions, or grades in course sections.
+   - Only trailing sections that are completely empty (no modules and no summary text) are trimmed when reducing section count.
+
+4. **Editable Welcome Banner with Optional Drag-and-Drop Logo Slots**
    - Placed first in **General (Section 0)**.
    - When enabled by the site administrator, displays two side-by-side logo slots at the top (**Institutional logo** on the left, **School logo** on the right) and the editable welcome message underneath.
    - Teachers can drag and drop logo images directly onto the boxes inside the course (or upload them in the template form); images scale proportionally (`object-fit: contain`) without distortion.
    - Administrators can enable or disable logo slots during installation (via **New settings**) or globally under **Site administration → Plugins → Local plugins → Course Design Mauri** and **Site administration → Courses → Manage course templates**.
 
-4. **Mandatory Syllabus Resource**
+5. **Mandatory Syllabus Resource**
    - Placed second in **General (Section 0)** across all formats.
    - Requires uploading the official Syllabus file before applying the template.
-
-5. **Evaluation Period & Commercial Licensing Disclosure**
-   - Includes a 60-day (2-month) evaluation period tracked from installation date.
-   - Within configuration pages (`apply.php` and `manage.php`), displays remaining free days on Day 1 along with approximate renewal date, hides the notice during intermediate days, warns during the final 5 days, and locks configuration changes after 60 days until a one-time license (cost: 20) is activated under **Site administration → Courses → Manage course templates**.
-   - **Reviewer testing note**: Site administrators can test both evaluation and licensed states directly from **Site administration → Courses → Manage course templates** (`local/coursedesignmauri/manage.php`).
 
 ## Installation
 

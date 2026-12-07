@@ -53,14 +53,6 @@ if ($mform->is_cancelled()) {
 }
 
 if ($data = $mform->get_data()) {
-    if (template_manager::is_trial_expired()) {
-        redirect(
-            $manageurl,
-            get_string('errortrialexpiredlocked', 'local_coursedesignmauri'),
-            null,
-            \core\output\notification::NOTIFY_ERROR
-        );
-    }
     $syllabusintro = trim((string) ($data->syllabusintro ?? ''));
     $record = (object) [
         'id' => (int) ($data->id ?? 0),
@@ -117,11 +109,5 @@ echo $OUTPUT->header();
 echo $OUTPUT->heading($id > 0
     ? get_string('edittemplate', 'local_coursedesignmauri')
     : get_string('createtemplate', 'local_coursedesignmauri'));
-if (template_manager::is_trial_expired()) {
-    echo $OUTPUT->notification(
-        get_string('errortrialexpiredlocked', 'local_coursedesignmauri'),
-        \core\output\notification::NOTIFY_ERROR
-    );
-}
 $mform->display();
 echo $OUTPUT->footer();

@@ -41,15 +41,6 @@ require_capability('local/coursedesignmauri:apply', $context);
 
 header('Content-Type: application/json; charset=utf-8');
 
-if (template_manager::is_trial_expired()) {
-    http_response_code(403);
-    echo json_encode([
-        'ok' => false,
-        'error' => get_string('errortrialexpiredlocked', 'local_coursedesignmauri'),
-    ]);
-    exit;
-}
-
 if (!template_manager::are_logos_enabled()) {
     http_response_code(403);
     echo json_encode([

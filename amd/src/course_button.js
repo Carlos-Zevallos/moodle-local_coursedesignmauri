@@ -32,11 +32,6 @@ define(['core/notification'], function(Notification) {
         const welcomes = document.querySelectorAll('.local-coursedesignmauri-welcome');
         for (let w = 0; w < welcomes.length; w++) {
             const welcome = welcomes[w];
-            const staleNotice = welcome.querySelector('.local-cdm-trial-notice');
-            if (staleNotice && staleNotice.parentNode) {
-                staleNotice.parentNode.removeChild(staleNotice);
-            }
-
             const row = welcome.querySelector('.local-cdm-welcome-row');
             if (!row) {
                 continue;

@@ -146,21 +146,6 @@ $string['pluginsettings'] = 'Configure logos (Settings)';
 $string['logosstatusenabledmsg'] = 'Welcome logo boxes have been enabled.';
 $string['logosstatusdisabledmsg'] = 'Welcome logo boxes have been disabled.';
 
-$string['trialfreemodetitle'] = 'Free mode (2 months)';
-$string['trialfreeday1notice'] = 'You are in 2-month free mode. You have {$a->days} days of free usage remaining. Approximate renewal date: {$a->date}.';
-$string['trialnearexpirynotice'] = 'Your 2-month free usage period is about to end ({$a->days} days remaining, approximate renewal date: {$a->date}). Please purchase the service (one-time fee of 20) to prevent settings from being locked.';
-$string['trialnoticetitle'] = 'Service notice';
-$string['trialnoticestructure'] = 'The 2-month free period ended on {$a}. Purchase the service (one-time fee of 20) to unlock course structure settings.';
-$string['trialnoticewelcome'] = 'The 2-month free period ended on {$a}. Purchase the service (one-time fee of 20) to unlock initial announcement settings.';
-$string['errortrialexpiredlocked'] = 'The 2-month free usage period has ended. Course structure and initial announcement settings are locked until the service is purchased (one-time fee of 20).';
-$string['backtocourse'] = 'Back to course';
-$string['licensestatustrial'] = 'Free usage period active: {$a->days} days remaining (approximate renewal date: {$a->date}).';
-$string['licensestatusactive'] = 'License active (one-time payment of 20 recorded).';
-$string['activatelicense'] = 'Mark license as paid (one-time fee: 20)';
-$string['deactivatelicense'] = 'Revert to trial mode';
-$string['licenseactivatedmsg'] = 'License marked as activated.';
-$string['licensedeactivatedmsg'] = 'License reverted to 2-month usage mode.';
-
 $string['defaultsyllabustitle'] = 'Syllabus';
 $string['defaultsyllabusintro'] = '<p>Download the official course syllabus. <strong>(Teacher: edit this resource to upload or replace the syllabus file.)</strong></p>';
 

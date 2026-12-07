@@ -55,28 +55,6 @@ if ($action === 'setdefault' && $id > 0) {
     }
 }
 
-if ($action === 'activatelicense') {
-    require_sesskey();
-    set_config('licenseactive', 1, 'local_coursedesignmauri');
-    redirect(
-        $manageurl,
-        get_string('licenseactivatedmsg', 'local_coursedesignmauri'),
-        null,
-        \core\output\notification::NOTIFY_SUCCESS
-    );
-}
-
-if ($action === 'deactivatelicense') {
-    require_sesskey();
-    set_config('licenseactive', 0, 'local_coursedesignmauri');
-    redirect(
-        $manageurl,
-        get_string('licensedeactivatedmsg', 'local_coursedesignmauri'),
-        null,
-        \core\output\notification::NOTIFY_INFO
-    );
-}
-
 if ($action === 'enablelogos') {
     require_sesskey();
     set_config('enablelogos', 1, 'local_coursedesignmauri');
@@ -102,40 +80,6 @@ if ($action === 'disablelogos') {
 echo $OUTPUT->header();
 echo $OUTPUT->heading(get_string('managetemplates', 'local_coursedesignmauri'));
 
-$trialstate = template_manager::get_trial_state();
-$licenseactive = $trialstate['licenseactive'];
-$trialexpired = $trialstate['isexpired'];
-$remainingdays = $trialstate['remainingdays'];
-$renewaldate = userdate((int) $trialstate['expiresat'], get_string('strftimedatefullshort', 'langconfig'));
-
-if ($licenseactive) {
-    $statusclass = 'alert alert-success d-flex align-items-center justify-content-between';
-    $statustext = get_string('licensestatusactive', 'local_coursedesignmauri');
-    $toggleurl = new moodle_url('/local/coursedesignmauri/manage.php', ['action' => 'deactivatelicense', 'sesskey' => sesskey()]);
-    $togglelabel = get_string('deactivatelicense', 'local_coursedesignmauri');
-    $togglebtnclass = 'btn btn-sm btn-outline-secondary';
-} else if ($trialexpired) {
-    $statusclass = 'alert alert-danger d-flex align-items-center justify-content-between';
-    $statustext = get_string('trialnoticestructure', 'local_coursedesignmauri', $renewaldate);
-    $toggleurl = new moodle_url('/local/coursedesignmauri/manage.php', ['action' => 'activatelicense', 'sesskey' => sesskey()]);
-    $togglelabel = get_string('activatelicense', 'local_coursedesignmauri');
-    $togglebtnclass = 'btn btn-sm btn-primary';
-} else {
-    $statusclass = 'alert alert-info d-flex align-items-center justify-content-between';
-    $statustext = get_string('licensestatustrial', 'local_coursedesignmauri', (object) [
-        'days' => $remainingdays,
-        'date' => $renewaldate,
-    ]);
-    $toggleurl = new moodle_url('/local/coursedesignmauri/manage.php', ['action' => 'activatelicense', 'sesskey' => sesskey()]);
-    $togglelabel = get_string('activatelicense', 'local_coursedesignmauri');
-    $togglebtnclass = 'btn btn-sm btn-outline-primary';
-}
-
-echo html_writer::div(
-    html_writer::span($statustext) . ' ' . html_writer::link($toggleurl, $togglelabel, ['class' => $togglebtnclass]),
-    $statusclass . ' mb-3'
-);
-
 $logosenabled = template_manager::are_logos_enabled();
 if ($logosenabled) {
     $logosclass = 'alert alert-secondary d-flex align-items-center justify-content-between';
@@ -156,16 +100,14 @@ echo html_writer::div(
     $logosclass . ' mb-3'
 );
 
-if (!$trialexpired) {
-    echo html_writer::div(
-        html_writer::link(
-            new moodle_url('/local/coursedesignmauri/edit.php'),
-            get_string('createtemplate', 'local_coursedesignmauri'),
-            ['class' => 'btn btn-primary']
-        ),
-        'mb-3'
-    );
-}
+echo html_writer::div(
+    html_writer::link(
+        new moodle_url('/local/coursedesignmauri/edit.php'),
+        get_string('createtemplate', 'local_coursedesignmauri'),
+        ['class' => 'btn btn-primary']
+    ),
+    'mb-3'
+);
 
 $templates = template_manager::get_templates();
 

@@ -25,8 +25,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 /**
- * Adds "Usar plantilla" to course navigation, injects the course button,
- * binds drag-and-drop welcome logo boxes, and displays the 2-month notice if due.
+ * Adds "Use template" to course navigation, injects the course button,
+ * and binds drag-and-drop welcome logo boxes.
  *
  * @param navigation_node $navigation Course navigation node.
  * @param stdClass $course Course record.
@@ -73,11 +73,10 @@ function local_coursedesignmauri_extend_navigation_course(
         }
     }
 
-    $trialstate = \local_coursedesignmauri\template_manager::get_trial_state();
     $logosenabled = \local_coursedesignmauri\template_manager::are_logos_enabled();
-    $trialcfg = [
+    $logocfg = [
         'logosEnabled' => $logosenabled,
-        'canEditLogos' => ($logosenabled && empty($trialstate['isexpired'])),
+        'canEditLogos' => $logosenabled,
     ];
 
     if (!has_capability('local/coursedesignmauri:apply', $context)) {
@@ -103,10 +102,10 @@ function local_coursedesignmauri_extend_navigation_course(
     );
 
     if ($oncourseview) {
-        $uploadurl = ($logosenabled && empty($trialstate['isexpired']))
+        $uploadurl = $logosenabled
             ? (new moodle_url('/local/coursedesignmauri/upload_logo.php'))->out(false)
             : '';
-        $extracfg = array_merge($trialcfg, [
+        $extracfg = array_merge($logocfg, [
             'uploadUrl' => $uploadurl,
             'courseId' => (int) $course->id,
             'sesskey' => sesskey(),

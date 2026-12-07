@@ -59,12 +59,6 @@ class template_manager {
     /** @var string CSS marker class to identify the template welcome announcement. */
     public const WELCOME_MARKER = 'local-coursedesignmauri-welcome';
 
-    /** @var int Number of days for the 2-month free mode (60 days). */
-    public const TRIAL_DAYS = 60;
-
-    /** @var int Days remaining before end date when the purchase warning appears. */
-    public const TRIAL_WARNING_DAYS = 5;
-
     /**
      * Returns all saved course templates ordered by default flag and name.
      *
@@ -122,99 +116,6 @@ class template_manager {
     }
 
     /**
-     * Returns the Unix timestamp when the plugin was installed, initializing it if missing.
-     *
-     * @return int
-     */
-    public static function get_installed_timestamp(): int {
-        $installedat = (int) get_config('local_coursedesignmauri', 'installedat');
-        if ($installedat <= 0) {
-            $installedat = time();
-            set_config('installedat', $installedat, 'local_coursedesignmauri');
-        }
-        return $installedat;
-    }
-
-    /**
-     * Computes the full 60-day (2-month) trial/license lifecycle state.
-     * - Day 1 (first 24h): 'isfirstday' => true (shows 60-day free notice)
-     * - Days 2..54: silent internal day count (no banner)
-     * - Last 5 days (remaining 1..5): 'isnearexpiry' => true (shows purchase warning)
-     * - Day 60+: 'isexpired' => true (shows purchase notice and locks configurations)
-     *
-     * @return array{
-     *     licenseactive: bool,
-     *     installedat: int,
-     *     elapsedseconds: int,
-     *     elapseddays: int,
-     *     remainingdays: int,
-     *     isfirstday: bool,
-     *     isnearexpiry: bool,
-     *     isexpired: bool
-     * }
-     */
-    public static function get_trial_state(): array {
-        $licenseactive = !empty(get_config('local_coursedesignmauri', 'licenseactive'));
-        $installedat = self::get_installed_timestamp();
-        $now = time();
-        $elapsed = max(0, $now - $installedat);
-        $totalduration = self::TRIAL_DAYS * 86400;
-        $expiresat = $installedat + $totalduration;
-        $elapseddays = (int) floor($elapsed / 86400);
-
-        if ($licenseactive) {
-            return [
-                'licenseactive' => true,
-                'installedat' => $installedat,
-                'expiresat' => $expiresat,
-                'elapsedseconds' => $elapsed,
-                'elapseddays' => $elapseddays,
-                'remainingdays' => self::TRIAL_DAYS,
-                'isfirstday' => false,
-                'isnearexpiry' => false,
-                'isexpired' => false,
-            ];
-        }
-
-        $isexpired = ($elapsed >= $totalduration);
-        $remainingdays = $isexpired ? 0 : max(1, (int) ceil(($expiresat - $now) / 86400));
-        $isfirstday = ($elapsed < 86400);
-        $isnearexpiry = (!$isexpired && !$isfirstday && $remainingdays <= self::TRIAL_WARNING_DAYS);
-
-        return [
-            'licenseactive' => false,
-            'installedat' => $installedat,
-            'expiresat' => $expiresat,
-            'elapsedseconds' => $elapsed,
-            'elapseddays' => $elapseddays,
-            'remainingdays' => $remainingdays,
-            'isfirstday' => $isfirstday,
-            'isnearexpiry' => $isnearexpiry,
-            'isexpired' => $isexpired,
-        ];
-    }
-
-    /**
-     * Returns true once 2 months (60 days) have elapsed and license is not activated.
-     *
-     * @return bool
-     */
-    public static function is_trial_expired(): bool {
-        $state = self::get_trial_state();
-        return $state['isexpired'];
-    }
-
-    /**
-     * Returns remaining days in the 2-month free usage period.
-     *
-     * @return int
-     */
-    public static function get_remaining_trial_days(): int {
-        $state = self::get_trial_state();
-        return $state['remainingdays'];
-    }
-
-    /**
      * Returns whether institutional/school logo boxes are enabled by site administrator.
      *
      * @return bool
@@ -266,8 +167,8 @@ class template_manager {
     }
 
     /**
-     * Builds the complete 3-column welcome banner with left institutional logo slot,
-     * center welcome message, and right school logo slot (plus 2-month notice if expired).
+     * Builds the welcome banner with left institutional logo slot,
+     * right school logo slot, and welcome message underneath.
      *
      * @param string $title Welcome heading.
      * @param string $bodyhtml Welcome message HTML.
@@ -363,7 +264,7 @@ class template_manager {
             $roleids,
             $context,
             false,
-            'u.id, u.firstname, u.lastname, u.firstnamephonetic, u.lastnamephonetic, u.middlename, u.alternatename, u.email',
+            'ra.id, u.id, u.firstname, u.lastname, u.firstnamephonetic, u.lastnamephonetic, u.middlename, u.alternatename, u.email',
             'u.lastname ASC, u.firstname ASC'
         );
 
@@ -473,10 +374,6 @@ class template_manager {
     public static function save_template(stdClass $data): int {
         global $DB, $USER;
 
-        if (self::is_trial_expired()) {
-            throw new moodle_exception('errortrialexpiredlocked', 'local_coursedesignmauri');
-        }
-
         $now = time();
         $transaction = $DB->start_delegated_transaction();
 
@@ -539,10 +436,6 @@ class template_manager {
      */
     public static function apply_to_course(stdClass $course, array $options): array {
         global $CFG, $DB;
-
-        if (self::is_trial_expired()) {
-            throw new moodle_exception('errortrialexpiredlocked', 'local_coursedesignmauri');
-        }
 
         require_once($CFG->dirroot . '/course/lib.php');
         require_once($CFG->dirroot . '/course/modlib.php');
@@ -619,7 +512,6 @@ class template_manager {
         }
 
         course_create_sections_if_missing($course, range(0, $targetsections));
-        self::clear_sections_modules($course, 1, $targetsections);
         $sections = $DB->get_records('course_sections', ['course' => $course->id], 'section ASC');
 
         foreach ($sections as $section) {
@@ -735,18 +627,6 @@ class template_manager {
         $totalsections = count($teachers) * $sectionsperteacher;
 
         course_create_sections_if_missing($course, range(0, $totalsections));
-        $sections = $DB->get_records('course_sections', ['course' => $course->id], 'section ASC');
-        $sectionsbynum = [];
-        $maxexisting = $totalsections;
-        foreach ($sections as $sec) {
-            $snum = (int) $sec->section;
-            $sectionsbynum[$snum] = $sec;
-            if ($snum > $maxexisting) {
-                $maxexisting = $snum;
-            }
-        }
-        // Ensure all sections >= 1 (including any leftover sections from a prior template) are clean of Avisos/resources.
-        self::clear_sections_modules($course, 1, $maxexisting);
         $sections = $DB->get_records('course_sections', ['course' => $course->id], 'section ASC');
         $sectionsbynum = [];
         foreach ($sections as $sec) {
@@ -886,43 +766,6 @@ class template_manager {
     }
 
     /**
-     * Removes all activities/resources (including any Avisos/news forums) from sections
-     * in the given range so every week/unit starts completely clean.
-     *
-     * @param stdClass $course Course record.
-     * @param int $fromsecnum Starting section number.
-     * @param int $tosecnum Ending section number.
-     * @return void
-     */
-    protected static function clear_sections_modules(
-        stdClass $course,
-        int $fromsecnum,
-        int $tosecnum
-    ): void {
-        $modinfo = get_fast_modinfo($course);
-        $deletedany = false;
-
-        for ($secnum = $fromsecnum; $secnum <= $tosecnum; $secnum++) {
-            $cmids = $modinfo->sections[$secnum] ?? [];
-            foreach ($cmids as $cmid) {
-                if (!isset($modinfo->cms[$cmid])) {
-                    continue;
-                }
-                $cm = $modinfo->cms[$cmid];
-                if ($cm->deletioninprogress) {
-                    continue;
-                }
-                course_delete_module($cm->id);
-                $deletedany = true;
-            }
-        }
-
-        if ($deletedany) {
-            rebuild_course_cache($course->id, true);
-        }
-    }
-
-    /**
      * Deletes trailing empty sections beyond $maxsection in descending order.
      *
      * @param stdClass $course Course record.
@@ -947,6 +790,17 @@ class template_manager {
      * Creates or updates the welcome announcement and syllabus resource inside a given section,
      * placing them 1st and 2nd in that section.
      *
+     * @param stdClass $course Course record.
+     * @param int $sectionnum Section number.
+     * @param \cm_info|null $existingwelcome Existing welcome label module, or null.
+     * @param \cm_info|null $existingsyllabus Existing syllabus resource module, or null.
+     * @param string $welcometitle Welcome heading.
+     * @param string $welcomehtml Welcome HTML body.
+     * @param int $welcomeformat Welcome content format.
+     * @param int $welcomeitemid Editor draft item ID.
+     * @param string $syllabustitle Syllabus resource title.
+     * @param string $syllabusintro Syllabus intro HTML.
+     * @param int $syllabusdraftitemid Draft item ID containing the syllabus file.
      * @return array{0: int, 1: string, 2: int, 3: string, 4: bool}
      */
     protected static function upsert_section_starter_items(
@@ -1502,10 +1356,6 @@ class template_manager {
         string $originalfilename
     ): string {
         global $DB;
-
-        if (self::is_trial_expired()) {
-            throw new moodle_exception('errortrialexpiredlocked', 'local_coursedesignmauri');
-        }
 
         if (!self::are_logos_enabled()) {
             throw new moodle_exception('errorlogosdisabled', 'local_coursedesignmauri');

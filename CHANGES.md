@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.1 (2026-12-07)
+- Fixed `get_role_users()` in `template_manager::get_course_teachers()` by prefixing fields with `ra.id` so `apply.php` loads cleanly with developer debugging enabled.
+- Preserved all existing course activities, student submissions, and grades when applying templates (removed destructive `clear_sections_modules()` / deprecated `course_delete_module()` calls).
+- Built properly minified AMD bundles and `.min.js.map` source maps under `amd/build/`.
+- Removed the 60-day trial lock, local license toggle, and pricing strings from the Marketplace release.
+- Added GitHub Actions `moodle-plugin-ci` workflow in `.github/workflows/ci.yml`.
+
 ## 1.6.0 (2026-12-07)
 - Renamed plugin component to unique Frankenstyle identifier `local_coursedesignmauri` (`coursedesignmauri/`) for Moodle Marketplace compliance.
 - Shortened secondary database table name to `local_coursedesignmauri_crs` (27 chars) to comply with Moodle XMLDB 28-character limit.

@@ -51,7 +51,6 @@ class apply_form extends moodleform {
         $teachers = $this->_customdata['teachers'] ?? [];
         $hasmultipleteachers = !empty($this->_customdata['hasmultipleteachers']);
         $availableformats = $this->_customdata['availableformats'] ?? ['onetopic' => false, 'tiles' => false];
-        $trialstate = $this->_customdata['trialstate'] ?? template_manager::get_trial_state();
         $coursecontext = context_course::instance($course->id);
 
         $mform->addElement('hidden', 'id', $course->id);
@@ -82,46 +81,6 @@ class apply_form extends moodleform {
         // - Single teacher: Por semanas (17) o Por unidades.
         // - Multiple teachers (>1): ONLY Pestaña o Mosaico.
         $mform->addElement('header', 'structurehdr', get_string('structureheader', 'local_coursedesignmauri'));
-
-        $renewaldate = userdate((int) ($trialstate['expiresat'] ?? time()), get_string('strftimedatefullshort', 'langconfig'));
-
-        if (!empty($trialstate['isfirstday'])) {
-            $mform->addElement(
-                'static',
-                'trialstructurenotice',
-                get_string('trialfreemodetitle', 'local_coursedesignmauri'),
-                '<div class="alert alert-info mb-0">'
-                . '<strong>' . s(get_string('trialfreemodetitle', 'local_coursedesignmauri')) . ':</strong> '
-                . get_string('trialfreeday1notice', 'local_coursedesignmauri', (object) [
-                    'days' => template_manager::TRIAL_DAYS,
-                    'date' => $renewaldate,
-                ])
-                . '</div>'
-            );
-        } else if (!empty($trialstate['isnearexpiry'])) {
-            $mform->addElement(
-                'static',
-                'trialstructurenotice',
-                get_string('trialnoticetitle', 'local_coursedesignmauri'),
-                '<div class="alert alert-warning mb-0">'
-                . '<strong>' . s(get_string('trialnoticetitle', 'local_coursedesignmauri')) . ':</strong> '
-                . get_string('trialnearexpirynotice', 'local_coursedesignmauri', (object) [
-                    'days' => (int) $trialstate['remainingdays'],
-                    'date' => $renewaldate,
-                ])
-                . '</div>'
-            );
-        } else if (!empty($trialstate['isexpired'])) {
-            $mform->addElement(
-                'static',
-                'trialstructurenotice',
-                get_string('trialnoticetitle', 'local_coursedesignmauri'),
-                '<div class="alert alert-danger mb-0">'
-                . '<strong>' . s(get_string('trialnoticetitle', 'local_coursedesignmauri')) . ':</strong> '
-                . get_string('trialnoticestructure', 'local_coursedesignmauri', $renewaldate)
-                . '</div>'
-            );
-        }
 
         if ($hasmultipleteachers) {
             $teachernames = array_map(static function ($t) {
@@ -247,44 +206,6 @@ class apply_form extends moodleform {
 
         // Item 1: Editable "Bienvenidos al curso" announcement with institutional and school logo boxes.
         $mform->addElement('header', 'welcomehdr', get_string('welcomeheader', 'local_coursedesignmauri'));
-
-        if (!empty($trialstate['isfirstday'])) {
-            $mform->addElement(
-                'static',
-                'trialwelcomenotice',
-                get_string('trialfreemodetitle', 'local_coursedesignmauri'),
-                '<div class="alert alert-info mb-0">'
-                . '<strong>' . s(get_string('trialfreemodetitle', 'local_coursedesignmauri')) . ':</strong> '
-                . get_string('trialfreeday1notice', 'local_coursedesignmauri', (object) [
-                    'days' => template_manager::TRIAL_DAYS,
-                    'date' => $renewaldate,
-                ])
-                . '</div>'
-            );
-        } else if (!empty($trialstate['isnearexpiry'])) {
-            $mform->addElement(
-                'static',
-                'trialwelcomenotice',
-                get_string('trialnoticetitle', 'local_coursedesignmauri'),
-                '<div class="alert alert-warning mb-0">'
-                . '<strong>' . s(get_string('trialnoticetitle', 'local_coursedesignmauri')) . ':</strong> '
-                . get_string('trialnearexpirynotice', 'local_coursedesignmauri', (object) [
-                    'days' => (int) $trialstate['remainingdays'],
-                    'date' => $renewaldate,
-                ])
-                . '</div>'
-            );
-        } else if (!empty($trialstate['isexpired'])) {
-            $mform->addElement(
-                'static',
-                'trialwelcomenotice',
-                get_string('trialnoticetitle', 'local_coursedesignmauri'),
-                '<div class="alert alert-danger mb-0">'
-                . '<strong>' . s(get_string('trialnoticetitle', 'local_coursedesignmauri')) . ':</strong> '
-                . get_string('trialnoticewelcome', 'local_coursedesignmauri', $renewaldate)
-                . '</div>'
-            );
-        }
 
         if (template_manager::are_logos_enabled()) {
             $previewboxstyle = 'width: 140px; height: 90px; background: #fff; border: 2px dashed #6c9bd2; '
@@ -416,35 +337,11 @@ class apply_form extends moodleform {
             $mform->setType('existingaction', PARAM_ALPHA);
         }
 
-        if (!empty($trialstate['isexpired'])) {
-            $lockedfields = [
-                'templateid',
-                'structuretype',
-                'substructuretype',
-                'unitcount',
-                'nameweeks',
-                'welcometitle',
-                'welcomecontent_editor',
-                'logoinstitutional',
-                'logoschool',
-                'syllabustitle',
-                'syllabusintro',
-                'syllabusfile',
-                'existingaction',
-            ];
-            foreach ($lockedfields as $fieldname) {
-                if ($mform->elementExists($fieldname)) {
-                    $mform->freeze($fieldname);
-                }
-            }
-            $mform->addElement('cancel', 'cancel', get_string('backtocourse', 'local_coursedesignmauri'));
-        } else {
-            $this->add_action_buttons(true, get_string('applytemplatebtn', 'local_coursedesignmauri'));
-        }
+        $this->add_action_buttons(true, get_string('applytemplatebtn', 'local_coursedesignmauri'));
     }
 
     /**
-     * Validates trial lock, unit count, and mandatory syllabus upload across all formats.
+     * Validates unit count and mandatory syllabus upload across all formats.
      *
      * @param array $data Form data.
      * @param array $files Uploaded files.
@@ -454,10 +351,6 @@ class apply_form extends moodleform {
         global $USER;
 
         $errors = parent::validation($data, $files);
-        if (template_manager::is_trial_expired()) {
-            $errors['structuretype'] = get_string('errortrialexpiredlocked', 'local_coursedesignmauri');
-            return $errors;
-        }
         $hasmultipleteachers = !empty($this->_customdata['hasmultipleteachers']);
         $structuretype = (string) ($data['structuretype'] ?? '');
         $substructuretype = (string) ($data['substructuretype'] ?? template_manager::STRUCTURE_WEEKS);

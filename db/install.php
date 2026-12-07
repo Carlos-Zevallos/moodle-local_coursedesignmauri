@@ -33,9 +33,6 @@ function xmldb_local_coursedesignmauri_install(): void {
     global $DB, $USER;
 
     $now = time();
-    if (!get_config('local_coursedesignmauri', 'installedat')) {
-        set_config('installedat', $now, 'local_coursedesignmauri');
-    }
     if (get_config('local_coursedesignmauri', 'enablelogos') === false) {
         set_config('enablelogos', 1, 'local_coursedesignmauri');
     }

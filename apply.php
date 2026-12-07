@@ -106,7 +106,6 @@ $customdata = [
     'defaultmultistructure' => $defaultmultistructure,
     'defaultsubstructure' => $defaultsubstructure,
     'defaultunitcount' => $defaultmultiunitcount,
-    'trialstate' => template_manager::get_trial_state(),
 ];
 
 $mform = new apply_form(null, $customdata);
@@ -117,14 +116,6 @@ if ($mform->is_cancelled()) {
 }
 
 if ($data = $mform->get_data()) {
-    if (template_manager::is_trial_expired()) {
-        redirect(
-            $pageurl,
-            get_string('errortrialexpiredlocked', 'local_coursedesignmauri'),
-            null,
-            \core\output\notification::NOTIFY_ERROR
-        );
-    }
     $syllabusintro = trim((string) ($data->syllabusintro ?? ''));
     $syllabusintrohtml = $syllabusintro !== ''
         ? '<p>' . nl2br(s($syllabusintro)) . '</p>'
