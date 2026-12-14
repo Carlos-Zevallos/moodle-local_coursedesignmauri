@@ -50,6 +50,7 @@ class apply_form extends moodleform {
         $hasexisting = !empty($this->_customdata['hasexisting']);
         $teachers = $this->_customdata['teachers'] ?? [];
         $hasmultipleteachers = !empty($this->_customdata['hasmultipleteachers']);
+        $islicensed = !empty($this->_customdata['islicensed']);
         $availableformats = $this->_customdata['availableformats'] ?? ['onetopic' => false, 'tiles' => false];
         $coursecontext = context_course::instance($course->id);
 
@@ -82,7 +83,7 @@ class apply_form extends moodleform {
         // - Multiple teachers (>1): ONLY Pestaña o Mosaico.
         $mform->addElement('header', 'structurehdr', get_string('structureheader', 'local_coursedesignmauri'));
 
-        if ($hasmultipleteachers) {
+        if ($hasmultipleteachers && $islicensed) {
             $teachernames = array_map(static function ($t) {
                 return s($t->fullname);
             }, $teachers);
@@ -104,6 +105,22 @@ class apply_form extends moodleform {
             ];
             $defaultstructure = $this->_customdata['defaultmultistructure'] ?? template_manager::STRUCTURE_TABS;
         } else {
+            if ($hasmultipleteachers && !$islicensed) {
+                $teachernames = array_map(static function ($t) {
+                    return s($t->fullname);
+                }, $teachers);
+                $mform->addElement(
+                    'static',
+                    'multipleteacherslockednotice',
+                    get_string('multipleteacherslabel', 'local_coursedesignmauri'),
+                    '<div class="alert alert-warning mb-0">'
+                    . get_string('multipleteacherslockeddesc', 'local_coursedesignmauri', (object) [
+                        'count' => count($teachers),
+                        'names' => implode(', ', $teachernames),
+                    ])
+                    . '</div>'
+                );
+            }
             $structureoptions = [
                 template_manager::STRUCTURE_WEEKS => get_string('structureweeks', 'local_coursedesignmauri'),
                 template_manager::STRUCTURE_UNITS => get_string('structureunits', 'local_coursedesignmauri'),
@@ -115,7 +132,7 @@ class apply_form extends moodleform {
         $mform->setDefault('structuretype', $defaultstructure);
         $mform->addHelpButton('structuretype', 'structuretype', 'local_coursedesignmauri');
 
-        if ($hasmultipleteachers) {
+        if ($hasmultipleteachers && $islicensed) {
             $tabsengine = !empty($availableformats['onetopic'])
                 ? get_string('engine_onetopic', 'local_coursedesignmauri')
                 : get_string('engine_builtin_tabs', 'local_coursedesignmauri');
@@ -204,81 +221,94 @@ class apply_form extends moodleform {
             $mform->hideIf('unitcount', 'structuretype', 'neq', template_manager::STRUCTURE_UNITS);
         }
 
-        // Item 1: Editable "Bienvenidos al curso" announcement with institutional and school logo boxes.
+        // Item 1: Editable "Bienvenidos al curso" announcement with logo boxes (requires active paid license).
         $mform->addElement('header', 'welcomehdr', get_string('welcomeheader', 'local_coursedesignmauri'));
 
-        if (template_manager::are_logos_enabled()) {
-            $previewboxstyle = 'width: 140px; height: 90px; background: #fff; border: 2px dashed #6c9bd2; '
-                . 'border-radius: 6px; padding: 6px; display: flex; align-items: center; justify-content: center; '
-                . 'text-align: center;';
+        if (!$islicensed) {
             $mform->addElement(
                 'static',
-                'welcomelogopreview',
-                get_string('welcomelogoslayout', 'local_coursedesignmauri'),
-                '<div class="local-cdm-form-logo-preview p-3 bg-light border rounded">'
-                . '<div class="d-flex justify-content-between align-items-center mb-2" style="gap: 1rem;">'
-                . '<div class="local-cdm-logo-box" style="' . $previewboxstyle . '">'
-                . '<span class="small text-muted">' . s(get_string('addinstitutionallogo', 'local_coursedesignmauri')) . '</span>'
-                . '</div>'
-                . '<div class="local-cdm-logo-box" style="' . $previewboxstyle . '">'
-                . '<span class="small text-muted">' . s(get_string('addschoollogo', 'local_coursedesignmauri')) . '</span>'
-                . '</div>'
-                . '</div>'
-                . '<div class="text-center small text-muted">'
-                . s(get_string('welcomelogoslayoutdesc', 'local_coursedesignmauri'))
-                . '</div>'
+                'welcomelockednotice',
+                get_string('premiumfeaturelabel', 'local_coursedesignmauri'),
+                '<div class="alert alert-warning mb-0">'
+                . get_string('welcomelockeddesc', 'local_coursedesignmauri')
                 . '</div>'
             );
+        } else {
+            if (template_manager::are_logos_enabled()) {
+                $previewboxstyle = 'width: 140px; height: 90px; background: #fff; border: 2px dashed #6c9bd2; '
+                    . 'border-radius: 6px; padding: 6px; display: flex; align-items: center; justify-content: center; '
+                    . 'text-align: center;';
+                $mform->addElement(
+                    'static',
+                    'welcomelogopreview',
+                    get_string('welcomelogoslayout', 'local_coursedesignmauri'),
+                    '<div class="local-cdm-form-logo-preview p-3 bg-light border rounded">'
+                    . '<div class="d-flex justify-content-between align-items-center mb-2" style="gap: 1rem;">'
+                    . '<div class="local-cdm-logo-box" style="' . $previewboxstyle . '">'
+                    . '<span class="small text-muted">'
+                    . s(get_string('addinstitutionallogo', 'local_coursedesignmauri'))
+                    . '</span>'
+                    . '</div>'
+                    . '<div class="local-cdm-logo-box" style="' . $previewboxstyle . '">'
+                    . '<span class="small text-muted">' . s(get_string('addschoollogo', 'local_coursedesignmauri')) . '</span>'
+                    . '</div>'
+                    . '</div>'
+                    . '<div class="text-center small text-muted">'
+                    . s(get_string('welcomelogoslayoutdesc', 'local_coursedesignmauri'))
+                    . '</div>'
+                    . '</div>'
+                );
 
-            $logofileoptions = [
-                'subdirs' => 0,
+                $logofileoptions = [
+                    'subdirs' => 0,
+                    'maxbytes' => $course->maxbytes ?? 0,
+                    'maxfiles' => 1,
+                    'accepted_types' => ['web_image'],
+                ];
+                $mform->addElement(
+                    'filemanager',
+                    'logoinstitutional',
+                    get_string('logoinstitutional', 'local_coursedesignmauri'),
+                    null,
+                    $logofileoptions
+                );
+                $mform->addHelpButton('logoinstitutional', 'logoinstitutional', 'local_coursedesignmauri');
+
+                $mform->addElement(
+                    'filemanager',
+                    'logoschool',
+                    get_string('logoschool', 'local_coursedesignmauri'),
+                    null,
+                    $logofileoptions
+                );
+                $mform->addHelpButton('logoschool', 'logoschool', 'local_coursedesignmauri');
+            }
+
+            $mform->addElement('text', 'welcometitle', get_string('welcometitle', 'local_coursedesignmauri'), ['size' => 60]);
+            $mform->setType('welcometitle', PARAM_TEXT);
+            $mform->addRule('welcometitle', get_string('required'), 'required', null, 'client');
+            $mform->setDefault(
+                'welcometitle',
+                $selectedtemplate->welcometitle ?? get_string('defaultwelcometitle', 'local_coursedesignmauri')
+            );
+
+            $editoroptions = [
+                'maxfiles' => EDITOR_UNLIMITED_FILES,
                 'maxbytes' => $course->maxbytes ?? 0,
-                'maxfiles' => 1,
-                'accepted_types' => ['web_image'],
+                'trusttext' => false,
+                'context' => $coursecontext,
+                'noclean' => true,
             ];
             $mform->addElement(
-                'filemanager',
-                'logoinstitutional',
-                get_string('logoinstitutional', 'local_coursedesignmauri'),
-                null,
-                $logofileoptions
+                'editor',
+                'welcomecontent_editor',
+                get_string('welcomecontent', 'local_coursedesignmauri'),
+                ['rows' => 8],
+                $editoroptions
             );
-            $mform->addHelpButton('logoinstitutional', 'logoinstitutional', 'local_coursedesignmauri');
-
-            $mform->addElement(
-                'filemanager',
-                'logoschool',
-                get_string('logoschool', 'local_coursedesignmauri'),
-                null,
-                $logofileoptions
-            );
-            $mform->addHelpButton('logoschool', 'logoschool', 'local_coursedesignmauri');
+            $mform->setType('welcomecontent_editor', PARAM_RAW);
+            $mform->addHelpButton('welcomecontent_editor', 'welcomecontent', 'local_coursedesignmauri');
         }
-
-        $mform->addElement('text', 'welcometitle', get_string('welcometitle', 'local_coursedesignmauri'), ['size' => 60]);
-        $mform->setType('welcometitle', PARAM_TEXT);
-        $mform->addRule('welcometitle', get_string('required'), 'required', null, 'client');
-        $mform->setDefault(
-            'welcometitle',
-            $selectedtemplate->welcometitle ?? get_string('defaultwelcometitle', 'local_coursedesignmauri')
-        );
-
-        $editoroptions = [
-            'maxfiles' => EDITOR_UNLIMITED_FILES,
-            'maxbytes' => $course->maxbytes ?? 0,
-            'trusttext' => false,
-            'context' => $coursecontext,
-            'noclean' => true,
-        ];
-        $mform->addElement(
-            'editor',
-            'welcomecontent_editor',
-            get_string('welcomecontent', 'local_coursedesignmauri'),
-            ['rows' => 8],
-            $editoroptions
-        );
-        $mform->setType('welcomecontent_editor', PARAM_RAW);
-        $mform->addHelpButton('welcomecontent_editor', 'welcomecontent', 'local_coursedesignmauri');
 
         // Item 2: "Sílabo" file resource.
         $mform->addElement('header', 'syllabushdr', get_string('syllabusheader', 'local_coursedesignmauri'));
@@ -352,10 +382,16 @@ class apply_form extends moodleform {
 
         $errors = parent::validation($data, $files);
         $hasmultipleteachers = !empty($this->_customdata['hasmultipleteachers']);
+        $islicensed = !empty($this->_customdata['islicensed']);
         $structuretype = (string) ($data['structuretype'] ?? '');
         $substructuretype = (string) ($data['substructuretype'] ?? template_manager::STRUCTURE_WEEKS);
 
-        if ($hasmultipleteachers) {
+        if (!$islicensed && ($structuretype === template_manager::STRUCTURE_TABS
+            || $structuretype === template_manager::STRUCTURE_TILES)) {
+            $errors['structuretype'] = get_string('errorlicensemultiteacher', 'local_coursedesignmauri');
+        }
+
+        if ($hasmultipleteachers && $islicensed) {
             if ($structuretype !== template_manager::STRUCTURE_TABS
                 && $structuretype !== template_manager::STRUCTURE_TILES) {
                 $errors['structuretype'] = get_string('required');
@@ -377,7 +413,7 @@ class apply_form extends moodleform {
             }
         }
 
-        if (trim((string) ($data['welcomecontent_editor']['text'] ?? '')) === '') {
+        if ($islicensed && trim((string) ($data['welcomecontent_editor']['text'] ?? '')) === '') {
             $errors['welcomecontent_editor'] = get_string('required');
         }
 

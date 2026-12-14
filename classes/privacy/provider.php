@@ -70,6 +70,15 @@ class provider implements
             'privacy:metadata:local_coursedesignmauri_crs'
         );
 
+        $collection->add_external_location_link(
+            'license_server',
+            [
+                'siteurl' => 'privacy:metadata:license_server:siteurl',
+                'licensekey' => 'privacy:metadata:license_server:licensekey',
+            ],
+            'privacy:metadata:license_server'
+        );
+
         return $collection;
     }
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.2 (2026-12-14)
+- Added remote HTTPS subscription license verification (`licenseapiurl` and `licensekey` settings + 24-hour cached server validation) for Free vs Monthly/Premium Annual plans.
+- Conditioned Welcome announcement (including logo boxes) and Multi-teacher Tabs/Tiles layouts on an active verified license, keeping 17-week / unit single-teacher layouts and mandatory Syllabus available in the Free tier.
+- Declared the remote license verification endpoint in Privacy API (`\local_coursedesignmauri\privacy\provider`).
+- Added `TERMS_OF_SALE.md` covering Free, Monthly ($5/month), and Premium Annual ($50/year) plans.
+
 ## 1.6.1 (2026-12-07)
 - Fixed `get_role_users()` in `template_manager::get_course_teachers()` by prefixing fields with `ra.id` so `apply.php` loads cleanly with developer debugging enabled.
 - Preserved all existing course activities, student submissions, and grades when applying templates (removed destructive `clear_sections_modules()` / deprecated `course_delete_module()` calls).

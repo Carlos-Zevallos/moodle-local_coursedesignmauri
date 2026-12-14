@@ -59,6 +59,9 @@ class template_manager {
     /** @var string CSS marker class to identify the template welcome announcement. */
     public const WELCOME_MARKER = 'local-coursedesignmauri-welcome';
 
+    /** @var int Cache TTL in seconds for remote license verification (24 hours). */
+    public const LICENSE_CACHE_TTL = 86400;
+
     /**
      * Returns all saved course templates ordered by default flag and name.
      *
@@ -129,6 +132,140 @@ class template_manager {
     }
 
     /**
+     * Callback invoked when license settings change in Site Administration.
+     *
+     * @return void
+     */
+    public static function on_license_settings_updated(): void {
+        self::verify_remote_license(true);
+    }
+
+    /**
+     * Verifies the configured subscription key against the remote license validation server.
+     *
+     * @param bool $forcerefresh Bypass local 24h cache and query the remote server now.
+     * @return array{licensed: bool, plan: string, expiresat: int, checkedat: int, error: string}
+     */
+    public static function verify_remote_license(bool $forcerefresh = false): array {
+        global $CFG;
+
+        $apiurl = trim((string) get_config('local_coursedesignmauri', 'licenseapiurl'));
+        $licensekey = trim((string) get_config('local_coursedesignmauri', 'licensekey'));
+
+        if ($apiurl === '' || $licensekey === '') {
+            if ($forcerefresh) {
+                unset_config('licensecache', 'local_coursedesignmauri');
+            }
+            return [
+                'licensed' => false,
+                'plan' => 'free',
+                'expiresat' => 0,
+                'checkedat' => 0,
+                'error' => '',
+            ];
+        }
+
+        $scheme = core_text::strtolower((string) parse_url($apiurl, PHP_URL_SCHEME));
+        if ($scheme !== 'https' || !filter_var($apiurl, FILTER_VALIDATE_URL)) {
+            return [
+                'licensed' => false,
+                'plan' => 'free',
+                'expiresat' => 0,
+                'checkedat' => time(),
+                'error' => get_string('errorinvalidlicenseurl', 'local_coursedesignmauri'),
+            ];
+        }
+
+        $keyhash = hash('sha256', $apiurl . '|' . $licensekey);
+        $now = time();
+
+        if (!$forcerefresh) {
+            $rawcache = (string) get_config('local_coursedesignmauri', 'licensecache');
+            $cached = json_decode($rawcache, true);
+            if (is_array($cached)
+                && ($cached['keyhash'] ?? '') === $keyhash
+                && ($now - (int) ($cached['checkedat'] ?? 0)) < self::LICENSE_CACHE_TTL) {
+                $expiresat = (int) ($cached['expiresat'] ?? 0);
+                $stillvalid = !empty($cached['licensed']) && ($expiresat === 0 || $expiresat > $now);
+                return [
+                    'licensed' => $stillvalid,
+                    'plan' => $stillvalid ? (string) ($cached['plan'] ?? 'premium') : 'free',
+                    'expiresat' => $expiresat,
+                    'checkedat' => (int) ($cached['checkedat'] ?? 0),
+                    'error' => (string) ($cached['error'] ?? ''),
+                ];
+            }
+        }
+
+        require_once($CFG->libdir . '/filelib.php');
+        $curl = new \curl(['ignoresecurity' => false]);
+        $curl->setHeader([
+            'Content-Type: application/json',
+            'Accept: application/json',
+        ]);
+        $payload = json_encode([
+            'licensekey' => $licensekey,
+            'siteurl' => (string) ($CFG->wwwroot ?? ''),
+            'component' => 'local_coursedesignmauri',
+        ]);
+        $response = $curl->post($apiurl, $payload, [
+            'CURLOPT_TIMEOUT' => 8,
+            'CURLOPT_CONNECTTIMEOUT' => 5,
+        ]);
+        $info = $curl->get_info();
+        $httpcode = (int) ($info['http_code'] ?? 0);
+
+        $state = [
+            'keyhash' => $keyhash,
+            'licensed' => false,
+            'plan' => 'free',
+            'expiresat' => 0,
+            'checkedat' => $now,
+            'error' => '',
+        ];
+
+        if ($curl->get_errno() !== 0 || $httpcode !== 200) {
+            $state['error'] = get_string('errorlicenseserverunreachable', 'local_coursedesignmauri');
+        } else {
+            $decoded = json_decode((string) $response, true);
+            if (!is_array($decoded)) {
+                $state['error'] = get_string('errorlicenseinvalidresponse', 'local_coursedesignmauri');
+            } else {
+                $expiresat = (int) ($decoded['expiresat'] ?? 0);
+                $active = !empty($decoded['valid']) && ($expiresat === 0 || $expiresat > $now);
+                $plan = clean_param((string) ($decoded['plan'] ?? ($active ? 'premium' : 'free')), PARAM_ALPHANUMEXT);
+                $state['licensed'] = $active;
+                $state['plan'] = $active ? ($plan !== '' ? $plan : 'premium') : 'free';
+                $state['expiresat'] = $expiresat;
+                if (!$active) {
+                    $fallbackerr = get_string('errorlicenseinvalidkey', 'local_coursedesignmauri');
+                    $state['error'] = trim((string) ($decoded['message'] ?? $fallbackerr));
+                }
+            }
+        }
+
+        set_config('licensecache', json_encode($state), 'local_coursedesignmauri');
+
+        return [
+            'licensed' => (bool) $state['licensed'],
+            'plan' => (string) $state['plan'],
+            'expiresat' => (int) $state['expiresat'],
+            'checkedat' => (int) $state['checkedat'],
+            'error' => (string) $state['error'],
+        ];
+    }
+
+    /**
+     * Returns true when a valid paid subscription license has been verified remotely.
+     *
+     * @return bool
+     */
+    public static function is_premium_licensed(): bool {
+        $state = self::verify_remote_license(false);
+        return !empty($state['licensed']);
+    }
+
+    /**
      * Default editable HTML body for the "Bienvenidos al curso" announcement.
      *
      * @return string
@@ -183,6 +320,10 @@ class template_manager {
         ?string $schoolfilename = null
     ): string {
         $cleanbody = self::extract_welcome_body_html($bodyhtml);
+
+        if (!self::is_premium_licensed()) {
+            throw new moodle_exception('errorlicensewelcome', 'local_coursedesignmauri');
+        }
 
         if (!self::are_logos_enabled()) {
             return '<div class="' . self::WELCOME_MARKER . ' alert alert-info p-4">'
@@ -442,10 +583,15 @@ class template_manager {
         require_once($CFG->libdir . '/filelib.php');
         require_once($CFG->libdir . '/resourcelib.php');
 
+        $islicensed = self::is_premium_licensed();
         $structuretype = (string) ($options['structuretype'] ?? self::STRUCTURE_WEEKS);
         $allowedtypes = [self::STRUCTURE_WEEKS, self::STRUCTURE_UNITS, self::STRUCTURE_TABS, self::STRUCTURE_TILES];
         if (!in_array($structuretype, $allowedtypes, true)) {
             $structuretype = self::STRUCTURE_WEEKS;
+        }
+
+        if (($structuretype === self::STRUCTURE_TABS || $structuretype === self::STRUCTURE_TILES) && !$islicensed) {
+            throw new moodle_exception('errorlicensemultiteacher', 'local_coursedesignmauri');
         }
 
         $welcometitle = trim((string) ($options['welcometitle'] ?? get_string('defaultwelcometitle', 'local_coursedesignmauri')));
@@ -455,13 +601,18 @@ class template_manager {
         $welcomeitemid = (int) ($options['welcomeitemid'] ?? 0);
         $instdraftid = (int) ($options['instlogodraftitemid'] ?? 0);
         $schooldraftid = (int) ($options['schoollogodraftitemid'] ?? 0);
-        [$welcomehtml, $welcomeitemid] = self::prepare_welcome_intro_with_logos(
-            $welcometitle,
-            (string) ($options['welcomecontent'] ?? self::get_default_welcome_html()),
-            $welcomeitemid,
-            $instdraftid,
-            $schooldraftid
-        );
+        if ($islicensed) {
+            [$welcomehtml, $welcomeitemid] = self::prepare_welcome_intro_with_logos(
+                $welcometitle,
+                (string) ($options['welcomecontent'] ?? self::get_default_welcome_html()),
+                $welcomeitemid,
+                $instdraftid,
+                $schooldraftid
+            );
+        } else {
+            $welcomehtml = '';
+            $welcomeitemid = 0;
+        }
         $welcomeformat = (int) ($options['welcomecontentformat'] ?? FORMAT_HTML);
 
         $syllabustitle = trim((string) (
@@ -556,7 +707,8 @@ class template_manager {
             $welcomeitemid,
             $syllabustitle,
             $syllabusintro,
-            $syllabusdraftitemid
+            $syllabusdraftitemid,
+            $islicensed
         );
 
         rebuild_course_cache($course->id, true);
@@ -801,6 +953,7 @@ class template_manager {
      * @param string $syllabustitle Syllabus resource title.
      * @param string $syllabusintro Syllabus intro HTML.
      * @param int $syllabusdraftitemid Draft item ID containing the syllabus file.
+     * @param bool $includewelcome Whether to create/update the welcome banner (requires license).
      * @return array{0: int, 1: string, 2: int, 3: string, 4: bool}
      */
     protected static function upsert_section_starter_items(
@@ -814,10 +967,13 @@ class template_manager {
         int $welcomeitemid,
         string $syllabustitle,
         string $syllabusintro,
-        int $syllabusdraftitemid
+        int $syllabusdraftitemid,
+        bool $includewelcome = true
     ): array {
-        $welcomestatus = 'created';
-        if ($existingwelcome) {
+        if (!$includewelcome) {
+            $welcomecmid = 0;
+            $welcomestatus = 'locked';
+        } else if ($existingwelcome) {
             self::update_welcome_label(
                 $course,
                 (int) $existingwelcome->id,
@@ -838,6 +994,7 @@ class template_manager {
                 $welcomeitemid,
                 $sectionnum
             );
+            $welcomestatus = 'created';
         }
 
         $hasuserfile = self::draft_has_files($syllabusdraftitemid);
@@ -1276,6 +1433,10 @@ class template_manager {
     ): array {
         $targetitemid = ($welcomeitemid > 0) ? $welcomeitemid : file_get_unused_draft_itemid();
 
+        if (!self::is_premium_licensed()) {
+            throw new moodle_exception('errorlicensewelcome', 'local_coursedesignmauri');
+        }
+
         if (!self::are_logos_enabled()) {
             $bannerhtml = self::build_welcome_banner_html($welcometitle, $welcomebody, null, null);
             return [$bannerhtml, $targetitemid];
@@ -1356,6 +1517,10 @@ class template_manager {
         string $originalfilename
     ): string {
         global $DB;
+
+        if (!self::is_premium_licensed()) {
+            throw new moodle_exception('errorlicensewelcome', 'local_coursedesignmauri');
+        }
 
         if (!self::are_logos_enabled()) {
             throw new moodle_exception('errorlogosdisabled', 'local_coursedesignmauri');
@@ -1511,8 +1676,9 @@ class template_manager {
         }
 
         $current = array_filter(array_map('intval', explode(',', (string) $section->sequence)));
-        $others = array_values(array_diff($current, [$welcomecmid, $syllabuscmid]));
-        $neworder = array_merge([$welcomecmid, $syllabuscmid], $others);
+        $topids = $welcomecmid > 0 ? [$welcomecmid, $syllabuscmid] : [$syllabuscmid];
+        $others = array_values(array_diff($current, $topids));
+        $neworder = array_merge($topids, $others);
 
         $DB->set_field('course_sections', 'sequence', implode(',', $neworder), ['id' => $section->id]);
     }

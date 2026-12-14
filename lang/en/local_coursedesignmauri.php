@@ -146,12 +146,33 @@ $string['pluginsettings'] = 'Configure logos (Settings)';
 $string['logosstatusenabledmsg'] = 'Welcome logo boxes have been enabled.';
 $string['logosstatusdisabledmsg'] = 'Welcome logo boxes have been disabled.';
 
+$string['licenseapiurl'] = 'License verification API URL';
+$string['licenseapiurl_desc'] = 'HTTPS endpoint of your external license verification server used to validate active subscriptions.';
+$string['licensekey'] = 'Subscription license key';
+$string['licensekey_desc'] = 'Enter the license key for your Monthly or Premium Annual subscription to unlock Welcome banner, logos, and Multi-teacher Tabs/Tiles layouts.';
+$string['errorinvalidlicenseurl'] = 'The license server URL must be a valid HTTPS URL.';
+$string['errorlicenseserverunreachable'] = 'Could not reach the remote license verification server.';
+$string['errorlicenseinvalidresponse'] = 'The remote license server returned an invalid response.';
+$string['errorlicenseinvalidkey'] = 'The provided license key is invalid or expired.';
+$string['errorlicensemultiteacher'] = 'Multi-teacher Tabs and Tiles layouts require an active paid subscription verified with the license server.';
+$string['errorlicensewelcome'] = 'The editable Welcome announcement and logo boxes require an active paid subscription verified with the license server.';
+$string['licensevalidstatus'] = 'Active subscription verified remotely (Plan: {$a}). All features unlocked.';
+$string['licensefreestatus'] = 'Free plan active (17-week / unit layout + Syllabus). Configure a verified license key in plugin settings to unlock Welcome banner, logos, and Multi-teacher Tabs/Tiles.';
+$string['licensesettingsbtn'] = 'Configure license';
+$string['verifylicensebtn'] = 'Verify license now';
+$string['licenseverifyokmsg'] = 'License verified successfully with the remote server (Plan: {$a}).';
+$string['licenseverifynone'] = 'No valid active license was confirmed. Configure the HTTPS server URL and license key in plugin settings.';
+$string['premiumfeaturelabel'] = 'Paid feature';
+$string['multipleteacherslockeddesc'] = '<strong>{$a->count} teachers</strong> were detected ({$a->names}). Multi-teacher Tabs and Tiles layouts require an active Monthly or Premium Annual subscription validated in plugin settings; standard Weekly/Unit formats remain available.';
+$string['welcomelockeddesc'] = 'The editable Welcome announcement and drag-and-drop logo boxes require an active Monthly or Premium Annual subscription validated in Site administration → Plugins → Local plugins → Course Design Mauri.';
+
 $string['defaultsyllabustitle'] = 'Syllabus';
 $string['defaultsyllabusintro'] = '<p>Download the official course syllabus. <strong>(Teacher: edit this resource to upload or replace the syllabus file.)</strong></p>';
 
 $string['appliedweeksmsg'] = '{$a} weeks of classes';
 $string['appliedunitsmsg'] = '{$a} units';
 $string['templateappliedsuccess'] = 'Template applied successfully: created {$a}, the editable welcome announcement, and the Syllabus resource.';
+$string['templateappliedsuccessfree'] = 'Template applied in Free mode: created {$a} and the Syllabus resource. (Welcome banner requires an active paid license.)';
 
 $string['privacy:metadata:local_coursedesignmauri'] = 'Stores course template definitions created or modified by users.';
 $string['privacy:metadata:local_coursedesignmauri:usermodified'] = 'The ID of the user who last created or modified the template.';
@@ -161,3 +182,6 @@ $string['privacy:metadata:local_coursedesignmauri_crs'] = 'Stores multi-teacher 
 $string['privacy:metadata:local_coursedesignmauri_crs:courseid'] = 'The ID of the course using the multi-teacher layout.';
 $string['privacy:metadata:local_coursedesignmauri_crs:layoutjson'] = 'JSON structure mapping enrolled teacher user IDs and names to their course sections.';
 $string['privacy:metadata:local_coursedesignmauri_crs:timemodified'] = 'The timestamp when the course layout was last updated.';
+$string['privacy:metadata:license_server'] = 'Sends the configured license key and Moodle site URL to the administrator-configured remote license verification endpoint.';
+$string['privacy:metadata:license_server:siteurl'] = 'The Moodle site base URL ($CFG->wwwroot) used to validate site entitlement.';
+$string['privacy:metadata:license_server:licensekey'] = 'The commercial subscription license key configured by the site administrator.';

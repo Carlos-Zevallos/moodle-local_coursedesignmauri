@@ -146,12 +146,33 @@ $string['pluginsettings'] = 'Configurar logos (Ajustes)';
 $string['logosstatusenabledmsg'] = 'Se habilitaron los recuadros de logos en la bienvenida.';
 $string['logosstatusdisabledmsg'] = 'Se deshabilitaron los recuadros de logos en la bienvenida.';
 
+$string['licenseapiurl'] = 'URL del servidor de licencias (API HTTPS)';
+$string['licenseapiurl_desc'] = 'URL HTTPS del servidor externo de verificación de licencias para validar suscripciones activas.';
+$string['licensekey'] = 'Clave de licencia de suscripción';
+$string['licensekey_desc'] = 'Ingresa tu clave de licencia del plan Mensual o Premium Anual para desbloquear el anuncio de bienvenida con logos y la organización multidocente (Pestañas / Mosaicos).';
+$string['errorinvalidlicenseurl'] = 'La URL del servidor de licencias debe ser una URL HTTPS válida.';
+$string['errorlicenseserverunreachable'] = 'No se pudo conectar con el servidor remoto de verificación de licencias.';
+$string['errorlicenseinvalidresponse'] = 'El servidor remoto de licencias devolvió una respuesta no válida.';
+$string['errorlicenseinvalidkey'] = 'La clave de licencia ingresada no es válida o ha expirado.';
+$string['errorlicensemultiteacher'] = 'Las configuraciones multidocente en Pestañas y Mosaicos requieren una suscripción activa verificada con el servidor de licencias.';
+$string['errorlicensewelcome'] = 'El anuncio editable de Bienvenida y los recuadros de logos requieren una suscripción activa verificada con el servidor de licencias.';
+$string['licensevalidstatus'] = 'Suscripción activa verificada remotamente (Plan: {$a}). Todas las funciones desbloqueadas.';
+$string['licensefreestatus'] = 'Plan gratuito activo (estructura de 17 semanas / unidades y Sílabo). Configura una clave de licencia verificada en los ajustes para desbloquear Bienvenida con logos y Pestañas / Mosaicos.';
+$string['licensesettingsbtn'] = 'Configurar licencia';
+$string['verifylicensebtn'] = 'Verificar licencia ahora';
+$string['licenseverifyokmsg'] = 'Licencia verificada correctamente con el servidor remoto (Plan: {$a}).';
+$string['licenseverifynone'] = 'No se confirmó una licencia activa válida. Configura la URL HTTPS del servidor y la clave en los ajustes del plugin.';
+$string['premiumfeaturelabel'] = 'Función de pago';
+$string['multipleteacherslockeddesc'] = 'Se detectaron <strong>{$a->count} docentes</strong> ({$a->names}). La organización multidocente por Pestañas o Mosaicos requiere una suscripción mensual o anual activa verificada en los ajustes del plugin; siguen disponibles los modos Por semanas y Por unidades.';
+$string['welcomelockeddesc'] = 'El anuncio editable de "Bienvenidos al curso" y los recuadros arrastrables de logos requieren una suscripción mensual o anual activa verificada en Administración del sitio → Extensiones → Extensiones locales → Diseño de Curso Mauri.';
+
 $string['defaultsyllabustitle'] = 'Sílabo';
 $string['defaultsyllabusintro'] = '<p>Descargue el sílabo oficial del curso. <strong>(Docente: edite este recurso para cargar o actualizar el archivo del sílabo.)</strong></p>';
 
 $string['appliedweeksmsg'] = '{$a} semanas de clases';
 $string['appliedunitsmsg'] = '{$a} unidades';
 $string['templateappliedsuccess'] = 'Plantilla aplicada correctamente: se crearon {$a}, el anuncio editable de bienvenida y el recurso Sílabo.';
+$string['templateappliedsuccessfree'] = 'Plantilla aplicada en modo gratuito: se crearon {$a} y el recurso Sílabo. (El anuncio de bienvenida requiere licencia activa.)';
 
 $string['privacy:metadata:local_coursedesignmauri'] = 'Almacena las definiciones de plantillas de curso creadas o modificadas por los usuarios.';
 $string['privacy:metadata:local_coursedesignmauri:usermodified'] = 'ID del usuario que creó o modificó la plantilla por última vez.';
@@ -161,3 +182,6 @@ $string['privacy:metadata:local_coursedesignmauri_crs'] = 'Almacena la distribuc
 $string['privacy:metadata:local_coursedesignmauri_crs:courseid'] = 'ID del curso que utiliza la distribución multi-docente.';
 $string['privacy:metadata:local_coursedesignmauri_crs:layoutjson'] = 'Estructura JSON que asocia los IDs y nombres de docentes matriculados con sus secciones.';
 $string['privacy:metadata:local_coursedesignmauri_crs:timemodified'] = 'Fecha de última actualización de la distribución del curso.';
+$string['privacy:metadata:license_server'] = 'Envía la clave de licencia configurada y la URL base de Moodle al servidor remoto de verificación de licencias configurado por el administrador.';
+$string['privacy:metadata:license_server:siteurl'] = 'URL base del sitio Moodle ($CFG->wwwroot) usada para validar la suscripción.';
+$string['privacy:metadata:license_server:licensekey'] = 'Clave de licencia comercial configurada por el administrador del sitio.';
