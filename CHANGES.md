@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.3 (2026-12-14)
+- Enabled all plugin features (Welcome banner with drag-and-drop logo boxes and Multi-teacher Tabs/Tiles layouts) in the Free Moodle Marketplace release (`local_coursedesignmauri`).
+- Removed external license server configuration and feature gating while retaining all Moodle Marketplace compliance fixes from `1.6.1`.
+
 ## 1.6.2 (2026-12-14)
 - Added remote HTTPS subscription license verification (`licenseapiurl` and `licensekey` settings + 24-hour cached server validation) for Free vs Monthly/Premium Annual plans.
 - Conditioned Welcome announcement (including logo boxes) and Multi-teacher Tabs/Tiles layouts on an active verified license, keeping 17-week / unit single-teacher layouts and mandatory Syllabus available in the Free tier.

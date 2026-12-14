@@ -38,25 +38,6 @@ if ($hassiteconfig) {
             get_string('enablelogos_desc', 'local_coursedesignmauri'),
             1
         ));
-
-        $apiurlsetting = new admin_setting_configtext(
-            'local_coursedesignmauri/licenseapiurl',
-            get_string('licenseapiurl', 'local_coursedesignmauri'),
-            get_string('licenseapiurl_desc', 'local_coursedesignmauri'),
-            '',
-            PARAM_URL
-        );
-        $apiurlsetting->set_updatedcallback('\local_coursedesignmauri\template_manager::on_license_settings_updated');
-        $settings->add($apiurlsetting);
-
-        $licensekeysetting = new admin_setting_configpasswordunmask(
-            'local_coursedesignmauri/licensekey',
-            get_string('licensekey', 'local_coursedesignmauri'),
-            get_string('licensekey_desc', 'local_coursedesignmauri'),
-            ''
-        );
-        $licensekeysetting->set_updatedcallback('\local_coursedesignmauri\template_manager::on_license_settings_updated');
-        $settings->add($licensekeysetting);
     }
 }
 

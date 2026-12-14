@@ -25,8 +25,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'local_coursedesignmauri';
-$plugin->version = 2026121401;
+$plugin->version = 2026121402;
 $plugin->requires = 2022041900; // Moodle 4.0+.
 $plugin->supported = [400, 502];
 $plugin->maturity = MATURITY_STABLE;
-$plugin->release = '1.6.2';
+$plugin->release = '1.6.3';

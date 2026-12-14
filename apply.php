@@ -58,7 +58,6 @@ if (!$selectedtemplate) {
 
 $teachers = template_manager::get_course_teachers($course);
 $hasmultipleteachers = count($teachers) > 1;
-$islicensed = template_manager::is_premium_licensed();
 $availableformats = template_manager::get_available_formats();
 $existinglayout = template_manager::get_course_layout((int) $course->id);
 $defaultmultistructure = ($existinglayout && $existinglayout->displaymode === template_manager::STRUCTURE_TILES)
@@ -107,7 +106,6 @@ $customdata = [
     'defaultmultistructure' => $defaultmultistructure,
     'defaultsubstructure' => $defaultsubstructure,
     'defaultunitcount' => $defaultmultiunitcount,
-    'islicensed' => $islicensed,
 ];
 
 $mform = new apply_form(null, $customdata);
@@ -128,7 +126,7 @@ if ($data = $mform->get_data()) {
         'substructuretype' => $data->substructuretype ?? template_manager::STRUCTURE_WEEKS,
         'unitcount' => $data->unitcount ?? template_manager::DEFAULT_UNITS,
         'nameweeks' => $data->nameweeks ?? 1,
-        'welcometitle' => $data->welcometitle ?? '',
+        'welcometitle' => $data->welcometitle,
         'welcomecontent' => $data->welcomecontent_editor['text'] ?? '',
         'welcomecontentformat' => $data->welcomecontent_editor['format'] ?? FORMAT_HTML,
         'welcomeitemid' => $data->welcomecontent_editor['itemid'] ?? 0,
@@ -160,10 +158,7 @@ if ($data = $mform->get_data()) {
         $structuremsg = ($result['structuretype'] === template_manager::STRUCTURE_WEEKS)
             ? get_string('appliedweeksmsg', 'local_coursedesignmauri', $result['sections'])
             : get_string('appliedunitsmsg', 'local_coursedesignmauri', $result['sections']);
-        $msgkey = (($result['welcomestatus'] ?? '') === 'locked')
-            ? 'templateappliedsuccessfree'
-            : 'templateappliedsuccess';
-        $successmsg = get_string($msgkey, 'local_coursedesignmauri', $structuremsg);
+        $successmsg = get_string('templateappliedsuccess', 'local_coursedesignmauri', $structuremsg);
     }
 
     redirect(
@@ -186,7 +181,7 @@ template_manager::prepare_existing_syllabus_draft(
 
 $instdraftid = 0;
 $schooldraftid = 0;
-if ($islicensed && template_manager::are_logos_enabled()) {
+if (template_manager::are_logos_enabled()) {
     $instdraftid = file_get_submitted_draft_itemid('logoinstitutional');
     if (!$instdraftid) {
         $instdraftid = file_get_unused_draft_itemid();
@@ -203,7 +198,7 @@ if ($islicensed && template_manager::are_logos_enabled()) {
     );
 }
 
-$defaultstructure = ($hasmultipleteachers && $islicensed)
+$defaultstructure = $hasmultipleteachers
     ? $defaultmultistructure
     : ($selectedtemplate->structuretype ?? template_manager::STRUCTURE_WEEKS);
 

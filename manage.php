@@ -77,45 +77,8 @@ if ($action === 'disablelogos') {
     );
 }
 
-if ($action === 'verifylicense') {
-    require_sesskey();
-    $state = template_manager::verify_remote_license(true);
-    if (!empty($state['licensed'])) {
-        redirect(
-            $manageurl,
-            get_string('licenseverifyokmsg', 'local_coursedesignmauri', $state['plan']),
-            null,
-            \core\output\notification::NOTIFY_SUCCESS
-        );
-    }
-    $failmsg = $state['error'] !== ''
-        ? $state['error']
-        : get_string('licenseverifynone', 'local_coursedesignmauri');
-    redirect($manageurl, $failmsg, null, \core\output\notification::NOTIFY_WARNING);
-}
-
 echo $OUTPUT->header();
 echo $OUTPUT->heading(get_string('managetemplates', 'local_coursedesignmauri'));
-
-$licensestate = template_manager::verify_remote_license(false);
-$settingsurl = new moodle_url('/admin/settings.php', ['section' => 'local_coursedesignmauri']);
-$verifyurl = new moodle_url('/local/coursedesignmauri/manage.php', ['action' => 'verifylicense', 'sesskey' => sesskey()]);
-if (!empty($licensestate['licensed'])) {
-    $licclass = 'alert alert-success d-flex align-items-center justify-content-between flex-wrap';
-    $lictext = get_string('licensevalidstatus', 'local_coursedesignmauri', $licensestate['plan']);
-} else {
-    $licclass = 'alert alert-info d-flex align-items-center justify-content-between flex-wrap';
-    $lictext = get_string('licensefreestatus', 'local_coursedesignmauri');
-    if ($licensestate['error'] !== '') {
-        $lictext .= ' (' . s($licensestate['error']) . ')';
-    }
-}
-$licbuttons = html_writer::link($settingsurl, get_string('licensesettingsbtn', 'local_coursedesignmauri'), [
-    'class' => 'btn btn-sm btn-outline-primary mr-1 me-1',
-]) . html_writer::link($verifyurl, get_string('verifylicensebtn', 'local_coursedesignmauri'), [
-    'class' => 'btn btn-sm btn-primary',
-]);
-echo html_writer::div(html_writer::span($lictext) . ' ' . html_writer::div($licbuttons), $licclass . ' mb-3');
 
 $logosenabled = template_manager::are_logos_enabled();
 if ($logosenabled) {

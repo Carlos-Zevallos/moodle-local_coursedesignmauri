@@ -37,14 +37,6 @@ A Moodle local plugin (`local_coursedesignmauri`) that enables teachers, course 
    - Placed second in **General (Section 0)** across all formats.
    - Requires uploading the official Syllabus file before applying the template.
 
-6. **Free Tier & Subscription License Verification**
-   - **Free Plan (`$0`)**: Single-teacher 17-week / unit layouts + mandatory Syllabus resource.
-   - **Paid Subscriptions (`Monthly` / `Premium Annual`)**: Unlocks the customizable Welcome announcement (with drag-and-drop logo boxes) and Multi-teacher Tabs / Tiles layouts once validated against an external HTTPS license verification server.
-   - Administrators configure the HTTPS endpoint (`licenseapiurl`) and subscription key (`licensekey`) under **Site administration → Plugins → Local plugins → Course Design Mauri**.
-   - **License API JSON contract**:
-     - Request (`POST application/json`): `{"licensekey":"...","siteurl":"https://your-moodle-site","component":"local_coursedesignmauri"}`
-     - Response (`HTTP 200 application/json`): `{"valid":true,"plan":"premium","expiresat":0,"message":""}` (`expiresat` is Unix timestamp or `0` for non-expiring check).
-
 ## Installation
 
 ### Option 1: Install from ZIP in Moodle
@@ -58,8 +50,8 @@ A Moodle local plugin (`local_coursedesignmauri`) that enables teachers, course 
 
 ## Privacy API
 
-Implements Moodle's Privacy API (`\local_coursedesignmauri\privacy\provider`) covering `local_coursedesignmauri`, `local_coursedesignmauri_crs`, and the optional remote license verification endpoint disclosure (`license_server`).
+Implements Moodle's Privacy API (`\local_coursedesignmauri\privacy\provider`) covering both `local_coursedesignmauri` and `local_coursedesignmauri_crs` database tables.
 
 ## License
 
-This plugin is licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`). See [LICENSE](LICENSE). See [TERMS_OF_SALE.md](TERMS_OF_SALE.md) for subscription terms.
+This plugin is licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`). See [LICENSE](LICENSE).

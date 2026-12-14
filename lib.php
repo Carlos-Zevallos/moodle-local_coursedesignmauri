@@ -74,11 +74,9 @@ function local_coursedesignmauri_extend_navigation_course(
     }
 
     $logosenabled = \local_coursedesignmauri\template_manager::are_logos_enabled();
-    $islicensed = \local_coursedesignmauri\template_manager::is_premium_licensed();
-    $caneditlogos = ($logosenabled && $islicensed);
     $logocfg = [
-        'logosEnabled' => $caneditlogos,
-        'canEditLogos' => $caneditlogos,
+        'logosEnabled' => $logosenabled,
+        'canEditLogos' => $logosenabled,
     ];
 
     if (!has_capability('local/coursedesignmauri:apply', $context)) {
@@ -104,7 +102,7 @@ function local_coursedesignmauri_extend_navigation_course(
     );
 
     if ($oncourseview) {
-        $uploadurl = $caneditlogos
+        $uploadurl = $logosenabled
             ? (new moodle_url('/local/coursedesignmauri/upload_logo.php'))->out(false)
             : '';
         $extracfg = array_merge($logocfg, [
