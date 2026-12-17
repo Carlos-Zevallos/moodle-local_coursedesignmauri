@@ -21,7 +21,7 @@
  * @copyright  2026 Mauri Course Design
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-define(['core/notification'], function(Notification) {
+define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
     /**
      * Ensures both logo boxes sit side-by-side on top and the welcome text sits below them
      * when logos are enabled, or hides the logo row when disabled.
@@ -314,14 +314,14 @@ define(['core/notification'], function(Notification) {
             }
 
             const hasUploadedSyllabus = function() {
-                const files = syllabusRow.querySelectorAll('.fp-file');
+                const files = syllabusRow.querySelectorAll('.fp-file, .fp-filename-field');
                 if (files && files.length > 0) {
                     return true;
                 }
                 const fm = syllabusRow.querySelector('.filemanager');
                 if (fm && !fm.classList.contains('fm-empty') && !fm.classList.contains('fm-updating')) {
                     const content = fm.querySelector('.fp-content');
-                    return Boolean(content && content.querySelector('.fp-filename'));
+                    return Boolean(content && content.querySelector('.fp-filename, a'));
                 }
                 return false;
             };
@@ -376,6 +376,150 @@ define(['core/notification'], function(Notification) {
                     submitBtn.disabled = true;
                 });
             }
+        },
+
+        /**
+         * Orchestrates YachAI (local_yachai) course generation section-by-section with fallback.
+         *
+         * @param {Object} cfg Progress configuration and YachAI job list
+         */
+        runYachaiCourseJobs: async function(cfg) {
+            if (!cfg || !Array.isArray(cfg.jobs)) {
+                return;
+            }
+            const statusEl = document.getElementById('local-cdm-yachai-status');
+            const barEl = document.getElementById('local-cdm-yachai-bar');
+            const stepsEl = document.getElementById('local-cdm-yachai-steps');
+            const doneBtn = document.getElementById('local-cdm-yachai-done-btn');
+            const total = cfg.jobs.length;
+            let createdCount = 0;
+
+            const waitMs = function(ms) {
+                return new Promise(function(resolve) {
+                    window.setTimeout(resolve, ms);
+                });
+            };
+
+            const createFallback = async function(job) {
+                const fd = new FormData();
+                fd.append('courseid', String(cfg.courseId));
+                fd.append('sectionnum', String(job.sectionnum));
+                fd.append('name', job.fallbackname || job.sectionname);
+                fd.append('intro', job.fallbackintro || '');
+                fd.append('content', job.fallbackcontent || '');
+                fd.append('sesskey', cfg.sesskey);
+                try {
+                    const resp = await window.fetch(cfg.fallbackUrl, {
+                        method: 'POST',
+                        body: fd,
+                        credentials: 'same-origin'
+                    });
+                    const json = await resp.json();
+                    return Boolean(json && json.ok);
+                } catch (err) {
+                    return false;
+                }
+            };
+
+            for (let i = 0; i < total; i++) {
+                const job = cfg.jobs[i];
+                let li = null;
+                if (stepsEl) {
+                    li = document.createElement('li');
+                    li.className = 'list-group-item d-flex justify-content-between align-items-center';
+                    li.textContent = job.sectionname;
+                    const badge = document.createElement('span');
+                    badge.className = 'badge badge-info bg-info text-white';
+                    badge.textContent = cfg.workingLabel || '...';
+                    li.appendChild(badge);
+                    stepsEl.appendChild(li);
+                }
+
+                let ok = false;
+                let usedFallback = false;
+                try {
+                    const start = await Ajax.call([{
+                        methodname: 'local_yachai_start_activity_job',
+                        args: {
+                            courseid: cfg.courseId,
+                            sectionnum: job.sectionnum,
+                            prompt: job.prompt,
+                            beforemod: 0,
+                            generateimages: false
+                        }
+                    }])[0];
+
+                    if (!start || !start.ok || !start.job_id) {
+                        throw new Error((start && start.message) ? start.message : 'start failed');
+                    }
+
+                    let status = 'queued';
+                    for (let p = 0; p < 45 && status !== 'completed' && status !== 'failed'; p++) {
+                        await waitMs(p === 0 ? 800 : 1200);
+                        const poll = await Ajax.call([{
+                            methodname: 'local_yachai_get_activity_job',
+                            args: {
+                                courseid: cfg.courseId,
+                                jobid: start.job_id
+                            }
+                        }])[0];
+                        status = poll && poll.status ? poll.status : 'failed';
+                        if (status === 'failed') {
+                            throw new Error((poll && poll.error) ? poll.error : 'yachai failed');
+                        }
+                    }
+
+                    if (status !== 'completed') {
+                        throw new Error('timeout');
+                    }
+
+                    const committed = await Ajax.call([{
+                        methodname: 'local_yachai_commit_activity',
+                        args: {
+                            courseid: cfg.courseId,
+                            sectionnum: job.sectionnum,
+                            jobid: start.job_id,
+                            beforemod: 0
+                        }
+                    }])[0];
+
+                    if (!committed || !committed.ok) {
+                        throw new Error('commit failed');
+                    }
+                    ok = true;
+                } catch (err) {
+                    usedFallback = true;
+                    ok = await createFallback(job);
+                }
+
+                if (ok) {
+                    createdCount++;
+                }
+
+                if (li && li.lastChild) {
+                    li.lastChild.className = ok
+                        ? 'badge badge-success bg-success text-white'
+                        : 'badge badge-warning bg-warning text-dark';
+                    li.lastChild.textContent = usedFallback
+                        ? (cfg.fallbackLabel || 'OK')
+                        : (cfg.doneLabel || 'OK');
+                }
+
+                const pct = Math.round(((i + 1) / Math.max(1, total)) * 100);
+                if (barEl) {
+                    barEl.style.width = pct + '%';
+                    barEl.textContent = pct + '%';
+                }
+            }
+
+            if (statusEl && cfg.noticeText) {
+                statusEl.textContent = cfg.noticeText;
+            }
+            if (doneBtn) {
+                doneBtn.classList.remove('d-none');
+            }
+            const sep = cfg.doneBaseUrl.indexOf('?') === -1 ? '?' : '&';
+            window.location.href = cfg.doneBaseUrl + sep + 'activities=' + encodeURIComponent(String(createdCount));
         }
     };
 });

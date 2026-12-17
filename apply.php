@@ -30,12 +30,29 @@ use local_coursedesignmauri\template_manager;
 
 $courseid = required_param('id', PARAM_INT);
 $templateid = optional_param('templateid', 0, PARAM_INT);
+$yachaidone = optional_param('yachaidone', 0, PARAM_INT);
+$sectionsbuilt = optional_param('sections', 0, PARAM_INT);
+$activitiesbuilt = optional_param('activities', 0, PARAM_INT);
 
 $course = get_course($courseid);
 require_login($course);
 
 $context = context_course::instance($course->id);
 require_capability('local/coursedesignmauri:apply', $context);
+
+$courseurl = new moodle_url('/course/view.php', ['id' => $course->id]);
+if ($yachaidone === 1) {
+    $aimsg = get_string('aicoursecreatedsuccess', 'local_coursedesignmauri', (object) [
+        'sections' => max(1, $sectionsbuilt),
+        'activities' => max(0, $activitiesbuilt),
+    ]);
+    redirect(
+        $courseurl,
+        $aimsg . ' ' . get_string('aiverificationnotice', 'local_coursedesignmauri'),
+        null,
+        \core\output\notification::NOTIFY_WARNING
+    );
+}
 
 $pageurl = new moodle_url('/local/coursedesignmauri/apply.php', ['id' => $course->id]);
 if ($templateid > 0) {
@@ -59,7 +76,7 @@ if (!$selectedtemplate) {
 
 $teachers = template_manager::get_course_teachers($course);
 $hasmultipleteachers = count($teachers) > 1;
-$aiavailable = (!$hasmultipleteachers && ai_course_builder::is_ai_available());
+$aiavailable = (!$hasmultipleteachers && ai_course_builder::is_ai_available($course));
 $availableformats = template_manager::get_available_formats();
 $existinglayout = template_manager::get_course_layout((int) $course->id);
 $defaultmultistructure = ($existinglayout && $existinglayout->displaymode === template_manager::STRUCTURE_TILES)
@@ -112,7 +129,6 @@ $customdata = [
 ];
 
 $mform = new apply_form(null, $customdata);
-$courseurl = new moodle_url('/course/view.php', ['id' => $course->id]);
 
 if ($mform->is_cancelled()) {
     redirect($courseurl);
@@ -135,6 +151,52 @@ if ($data = $mform->get_data()) {
             'syllabusdraftitemid' => $data->syllabusfile ?? 0,
             'existingaction' => $data->existingaction ?? 'update',
         ]);
+
+        if (($airesult['engine'] ?? '') === 'yachai' && !empty($airesult['jobs'])) {
+            $yachaicfg = [
+                'courseId' => (int) $course->id,
+                'sesskey' => sesskey(),
+                'doneBaseUrl' => (new moodle_url('/local/coursedesignmauri/apply.php', [
+                    'id' => $course->id,
+                    'yachaidone' => 1,
+                    'sections' => (int) $airesult['sections'],
+                ]))->out(false),
+                'fallbackUrl' => (new moodle_url('/local/coursedesignmauri/ai_fallback.php'))->out(false),
+                'courseUrl' => $courseurl->out(false),
+                'jobs' => $airesult['jobs'],
+                'noticeText' => get_string('aiverificationnotice', 'local_coursedesignmauri'),
+                'workingLabel' => get_string('yachaiworking', 'local_coursedesignmauri'),
+                'doneLabel' => get_string('yachaidone', 'local_coursedesignmauri'),
+                'fallbackLabel' => get_string('yachaifallback', 'local_coursedesignmauri'),
+            ];
+            $PAGE->requires->js_call_amd('local_coursedesignmauri/course_button', 'runYachaiCourseJobs', [$yachaicfg]);
+
+            echo $OUTPUT->header();
+            echo $OUTPUT->heading(get_string('yachaiprogressheading', 'local_coursedesignmauri'));
+            echo html_writer::div(
+                get_string('aiverificationnotice', 'local_coursedesignmauri'),
+                'alert alert-warning mb-3'
+            );
+            echo '<div id="local-cdm-yachai-progress" class="card p-4">'
+                . '<h4 id="local-cdm-yachai-status" class="mb-3">'
+                . s(get_string('aicreatingprogress', 'local_coursedesignmauri'))
+                . '</h4>'
+                . '<div class="progress mb-3" style="height: 22px;">'
+                . '<div id="local-cdm-yachai-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-success" '
+                . 'role="progressbar" style="width: 0%;">0%</div>'
+                . '</div>'
+                . '<ul id="local-cdm-yachai-steps" class="list-group mb-3"></ul>'
+                . '<div>'
+                . html_writer::link($courseurl, get_string('backtocourse', 'local_coursedesignmauri'), [
+                    'id' => 'local-cdm-yachai-done-btn',
+                    'class' => 'btn btn-primary d-none',
+                ])
+                . '</div>'
+                . '</div>';
+            echo $OUTPUT->footer();
+            exit;
+        }
+
         $aimsg = get_string('aicoursecreatedsuccess', 'local_coursedesignmauri', (object) [
             'sections' => $airesult['sections'],
             'activities' => $airesult['activities'],

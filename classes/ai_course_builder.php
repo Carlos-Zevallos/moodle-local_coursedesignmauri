@@ -26,12 +26,13 @@ namespace local_coursedesignmauri;
 
 use context_course;
 use context_user;
+use core_component;
 use core_text;
 use moodle_exception;
 use stdClass;
 
 /**
- * Detects active Moodle Core AI providers and builds courses from uploaded syllabi.
+ * Detects active Moodle AI engines (Core AI or YachAI) and builds courses from uploaded syllabi.
  */
 class ai_course_builder {
     /** @var int Maximum syllabus characters sent to the AI model. */
@@ -46,7 +47,7 @@ class ai_course_builder {
      *
      * @return bool
      */
-    public static function is_ai_available(): bool {
+    public static function is_core_ai_available(): bool {
         global $DB;
 
         if (!class_exists('\core_ai\manager') || !class_exists('\core_ai\aiactions\generate_text')) {
@@ -62,6 +63,63 @@ class ai_course_builder {
         } catch (\Throwable $e) {
             return false;
         }
+    }
+
+    /**
+     * Checks whether YachAI (local_yachai) is installed and configured on the Moodle site.
+     *
+     * @param stdClass|null $course Optional course record to verify course-level block list.
+     * @return bool
+     */
+    public static function is_yachai_available(?stdClass $course = null): bool {
+        $dir = core_component::get_plugin_directory('local', 'yachai');
+        if ($dir === null || !is_dir($dir)) {
+            return false;
+        }
+
+        $apiurl = trim((string) get_config('local_yachai', 'apiurl'));
+        $apikey = trim((string) get_config('local_yachai', 'apikey'));
+        if ($apiurl === '' || $apikey === '') {
+            return false;
+        }
+
+        if ($course !== null && !empty($course->id)) {
+            $blockedraw = trim((string) get_config('local_yachai', 'visibility_blockedcourses'));
+            if ($blockedraw !== '') {
+                $blockedids = array_filter(array_map('trim', explode(',', $blockedraw)));
+                if (in_array((string) $course->id, $blockedids, true)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Returns the active AI engine identifier ('core_ai', 'yachai', or 'none').
+     *
+     * @param stdClass|null $course Optional course record.
+     * @return string
+     */
+    public static function get_active_ai_engine(?stdClass $course = null): string {
+        if (self::is_core_ai_available()) {
+            return 'core_ai';
+        }
+        if (self::is_yachai_available($course)) {
+            return 'yachai';
+        }
+        return 'none';
+    }
+
+    /**
+     * Returns true when either Moodle Core AI or YachAI (local_yachai) is active.
+     *
+     * @param stdClass|null $course Optional course record.
+     * @return bool
+     */
+    public static function is_ai_available(?stdClass $course = null): bool {
+        return self::get_active_ai_engine($course) !== 'none';
     }
 
     /**
@@ -338,7 +396,7 @@ class ai_course_builder {
     ): array {
         global $DB, $USER;
 
-        if (!self::is_ai_available()) {
+        if (!self::is_core_ai_available()) {
             throw new moodle_exception('erroraiunavailable', 'local_coursedesignmauri');
         }
 
@@ -581,6 +639,7 @@ class ai_course_builder {
             $moduleinfo->assignfeedback_comments_enabled = 1;
         }
 
+        $created = null;
         try {
             $created = add_moduleinfo($moduleinfo, $course);
             return (int) $created->coursemodule;
@@ -592,5 +651,209 @@ class ai_course_builder {
             }
             return null;
         }
+    }
+
+    /**
+     * Parses syllabus text locally into a complete structured course blueprint and YachAI
+     * section generation prompts.
+     *
+     * @param stdClass $course Course record.
+     * @param string $syllabustext Extracted syllabus plain text.
+     * @param string $preferredformat Preferred fallback format ('weeks' or 'units').
+     * @return array{format: string, welcome_title: string, welcome_html: string, sections: array}
+     */
+    public static function parse_syllabus_to_yachai_plan(
+        stdClass $course,
+        string $syllabustext,
+        string $preferredformat = template_manager::STRUCTURE_WEEKS
+    ): array {
+        $coursename = format_string($course->fullname);
+        $lines = preg_split("/\r\n|\r|\n/", $syllabustext) ?: [];
+
+        $unitpattern = '/^(?:UNIDAD(?:\s+DID[AÁ]CTICA|\s+DE\s+APRENDIZAJE)?\s*'
+            . '(?:[IVXLCDM]+|\d+)|[IVXLCDM]+\.\s*UNIDAD\b|(?:PRIMERA|SEGUNDA|TERCERA|CUARTA|QUINTA|SEXTA)\s+UNIDAD|'
+            . 'M[OÓ]DULO\s+(?:[IVXLCDM]+|\d+)|UNIT\s+\d+)\b[:.\-\s]*(.*)$/iu';
+        $weekpattern = '/^(?:SEMANA\s*\d+|SESI[OÓ]N\s*\d+|WEEK\s*\d+)\b[:.\-\s]*(.*)$/iu';
+
+        $unitblocks = self::collect_syllabus_blocks($lines, $unitpattern);
+        $weekblocks = self::collect_syllabus_blocks($lines, $weekpattern);
+
+        $useweeks = false;
+        if ($preferredformat === template_manager::STRUCTURE_WEEKS && count($weekblocks) >= 2) {
+            $chosen = $weekblocks;
+            $useweeks = true;
+        } else if (count($unitblocks) >= 2) {
+            $chosen = $unitblocks;
+            $useweeks = false;
+        } else if (count($weekblocks) >= 2) {
+            $chosen = $weekblocks;
+            $useweeks = true;
+        } else {
+            $chosen = self::build_fallback_syllabus_blocks($lines, $preferredformat);
+            $useweeks = ($preferredformat === template_manager::STRUCTURE_WEEKS);
+        }
+
+        if (count($chosen) > 17) {
+            $chosen = array_slice($chosen, 0, 17);
+        }
+
+        $welcomehtml = self::extract_syllabus_welcome_html($syllabustext, $coursename);
+        $sections = [];
+        foreach (array_values($chosen) as $idx => $block) {
+            $num = $idx + 1;
+            $rawtitle = trim((string) $block['title']);
+            $bodylines = array_slice($block['lines'], 0, 18);
+            $topicsplain = implode("\n", $bodylines);
+            $summaryhtml = self::format_topics_summary_html($bodylines);
+
+            $prefix = $useweeks
+                ? get_string('weeklabel', 'local_coursedesignmauri', $num)
+                : get_string('unitlabel', 'local_coursedesignmauri', $num);
+            $secname = $rawtitle !== '' ? $rawtitle : $prefix;
+            if (core_text::strlen($secname) > 200) {
+                $secname = core_text::substr($secname, 0, 200);
+            }
+
+            $topicexcerpt = core_text::substr($topicsplain !== '' ? $topicsplain : $secname, 0, 900);
+            $prompt = "Para el curso \"{$coursename}\", diseña un recurso educativo completo y bien estructurado "
+                . "correspondiente a \"{$secname}\" basado en este contenido del sílabo:\n{$topicexcerpt}\n"
+                . "Incluye propósito de aprendizaje, explicación conceptual clara, ejemplos aplicados y una actividad práctica.";
+
+            $sections[] = [
+                'name' => $secname,
+                'summary' => $summaryhtml,
+                'prompt' => $prompt,
+                'fallbackname' => get_string('aifallbackpagetitle', 'local_coursedesignmauri', $secname),
+                'fallbackintro' => $summaryhtml !== '' ? $summaryhtml : '<p>' . s($secname) . '</p>',
+                'fallbackcontent' => '<h3>' . s($secname) . '</h3>' . $summaryhtml,
+            ];
+        }
+
+        return [
+            'format' => $useweeks ? 'weeks' : 'topics',
+            'welcome_title' => get_string('defaultwelcometitle', 'local_coursedesignmauri'),
+            'welcome_html' => $welcomehtml,
+            'sections' => $sections,
+        ];
+    }
+
+    /**
+     * Groups syllabus lines starting at each matching section heading.
+     *
+     * @param string[] $lines Syllabus lines.
+     * @param string $pattern Regex matching a unit/week heading.
+     * @return array<int, array{title: string, lines: string[]}>
+     */
+    protected static function collect_syllabus_blocks(array $lines, string $pattern): array {
+        $blocks = [];
+        $current = null;
+        $stoppattern = '/^(?:V+|VI+|VII+|VIII+|IX|X)?\.?\s*'
+            . '(?:ESTRATEGIAS\s+METODOL|SISTEMA\s+DE\s+EVALUACI|REFERENCIAS\s+BIBLIOGR|BIBLIOGRAF[IÍ]A|ANEXOS)\b/iu';
+
+        foreach ($lines as $rawline) {
+            $line = trim((string) $rawline);
+            if ($line === '') {
+                continue;
+            }
+            if ($current !== null && preg_match($stoppattern, $line)) {
+                $blocks[] = $current;
+                $current = null;
+                break;
+            }
+            if (preg_match($pattern, $line, $m)) {
+                if ($current !== null) {
+                    $blocks[] = $current;
+                }
+                $cleanhead = trim((string) preg_replace('/\s{2,}/', ' ', $line));
+                if (core_text::strlen($cleanhead) < 4 && !empty($m[1])) {
+                    $cleanhead = trim((string) $m[1]);
+                }
+                $current = [
+                    'title' => $cleanhead,
+                    'lines' => [],
+                ];
+                continue;
+            }
+            if ($current !== null) {
+                $current['lines'][] = $line;
+            }
+        }
+
+        if ($current !== null) {
+            $blocks[] = $current;
+        }
+
+        return $blocks;
+    }
+
+    /**
+     * Builds fallback section blocks evenly from syllabus lines when explicit Unit/Week headers are absent.
+     *
+     * @param string[] $lines Syllabus lines.
+     * @param string $preferredformat Preferred format ('weeks' or 'units').
+     * @return array<int, array{title: string, lines: string[]}>
+     */
+    protected static function build_fallback_syllabus_blocks(array $lines, string $preferredformat): array {
+        $nonempty = array_values(array_filter(array_map('trim', $lines), static function ($l) {
+            return core_text::strlen($l) > 3;
+        }));
+        $count = ($preferredformat === template_manager::STRUCTURE_UNITS) ? template_manager::DEFAULT_UNITS : 4;
+        $chunksize = max(1, (int) ceil(count($nonempty) / $count));
+        $chunks = array_chunk($nonempty, $chunksize);
+        $blocks = [];
+
+        for ($i = 0; $i < $count; $i++) {
+            $chunk = $chunks[$i] ?? [];
+            $prefix = ($preferredformat === template_manager::STRUCTURE_WEEKS)
+                ? get_string('weeklabel', 'local_coursedesignmauri', $i + 1)
+                : get_string('unitlabel', 'local_coursedesignmauri', $i + 1);
+            $blocks[] = [
+                'title' => $prefix,
+                'lines' => array_slice($chunk, 0, 12),
+            ];
+        }
+
+        return $blocks;
+    }
+
+    /**
+     * Formats extracted topic lines into an HTML list/paragraph summary for a course section.
+     *
+     * @param string[] $lines Topic lines.
+     * @return string
+     */
+    protected static function format_topics_summary_html(array $lines): string {
+        $clean = array_values(array_filter(array_map('trim', $lines), static function ($l) {
+            return core_text::strlen($l) > 3;
+        }));
+        if (empty($clean)) {
+            return '';
+        }
+
+        $items = '';
+        foreach (array_slice($clean, 0, 8) as $line) {
+            $items .= '<li>' . s(core_text::substr($line, 0, 220)) . '</li>';
+        }
+        return '<ul>' . $items . '</ul>';
+    }
+
+    /**
+     * Builds an introductory welcome message using Sumilla / Objetivo / Competencia if present in the syllabus.
+     *
+     * @param string $syllabustext Syllabus plain text.
+     * @param string $coursename Course full name.
+     * @return string
+     */
+    protected static function extract_syllabus_welcome_html(string $syllabustext, string $coursename): string {
+        $pattern = '/(?:SUMILLA|DESCRIPCI[OÓ]N\s+GENERAL|COMPETENCIA\s+GENERAL)\s*[:.]?\s*'
+            . '(.{40,900}?)(?:\n[IVX]+\.\s|\nCOMPETENCI|\nUNIDAD\b|$)/is';
+        if (preg_match($pattern, $syllabustext, $m)) {
+            $excerpt = trim((string) preg_replace('/\s+/', ' ', $m[1]));
+            if ($excerpt !== '') {
+                return '<p><strong>' . s($coursename) . ':</strong> ' . s($excerpt) . '</p>'
+                    . '<p class="mb-0"><em>' . get_string('defaultwelcomehint', 'local_coursedesignmauri') . '</em></p>';
+            }
+        }
+        return template_manager::get_default_welcome_html();
     }
 }

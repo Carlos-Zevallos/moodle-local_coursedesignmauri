@@ -576,12 +576,12 @@ class template_manager {
     }
 
     /**
-     * Automatically designs the entire course from the uploaded syllabus using Moodle Core AI.
+     * Automatically designs the entire course (or prepares YachAI section jobs) from the syllabus.
      * Restricted to courses with at most 1 active teacher.
      *
      * @param stdClass $course Course record.
      * @param array $options Submission options (syllabusdraftitemid, logos, etc.).
-     * @return array Summary of AI-created course items.
+     * @return array Summary and optional YachAI jobs list.
      */
     public static function apply_ai_course_from_syllabus(stdClass $course, array $options): array {
         global $CFG, $DB;
@@ -590,7 +590,8 @@ class template_manager {
             throw new moodle_exception('erroraimultiteacherblocked', 'local_coursedesignmauri');
         }
 
-        if (!ai_course_builder::is_ai_available()) {
+        $engine = ai_course_builder::get_active_ai_engine($course);
+        if ($engine === 'none') {
             throw new moodle_exception('erroraiunavailable', 'local_coursedesignmauri');
         }
 
@@ -606,7 +607,9 @@ class template_manager {
 
         $extracted = ai_course_builder::extract_syllabus_text_from_draft($syllabusdraftitemid);
         $preferred = (string) ($options['structuretype'] ?? self::STRUCTURE_WEEKS);
-        $plan = ai_course_builder::generate_course_plan_from_syllabus($course, $extracted['text'], $preferred);
+        $plan = ($engine === 'yachai')
+            ? ai_course_builder::parse_syllabus_to_yachai_plan($course, $extracted['text'], $preferred)
+            : ai_course_builder::generate_course_plan_from_syllabus($course, $extracted['text'], $preferred);
 
         self::delete_course_layout($course->id);
 
@@ -630,6 +633,7 @@ class template_manager {
 
         $modules = $DB->get_records_menu('modules', [], '', 'name, id');
         $createdactivities = 0;
+        $jobs = [];
 
         foreach (array_values($plan['sections']) as $idx => $secplan) {
             $secnum = $idx + 1;
@@ -642,10 +646,21 @@ class template_manager {
                 'summaryformat' => FORMAT_HTML,
             ]);
 
-            foreach ($secplan['activities'] as $act) {
-                $cmid = ai_course_builder::create_section_activity($course, $secnum, $act, $modules);
-                if ($cmid) {
-                    $createdactivities++;
+            if ($engine === 'yachai') {
+                $jobs[] = [
+                    'sectionnum' => $secnum,
+                    'sectionname' => $secplan['name'],
+                    'prompt' => $secplan['prompt'],
+                    'fallbackname' => $secplan['fallbackname'],
+                    'fallbackintro' => $secplan['fallbackintro'],
+                    'fallbackcontent' => $secplan['fallbackcontent'],
+                ];
+            } else {
+                foreach ($secplan['activities'] as $act) {
+                    $cmid = ai_course_builder::create_section_activity($course, $secnum, $act, $modules);
+                    if ($cmid) {
+                        $createdactivities++;
+                    }
                 }
             }
         }
@@ -719,9 +734,11 @@ class template_manager {
         rebuild_course_cache($course->id, true);
 
         return [
+            'engine' => $engine,
             'format' => $targetformat,
             'sections' => $targetsections,
             'activities' => $createdactivities,
+            'jobs' => $jobs,
         ];
     }
 

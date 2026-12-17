@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.5 (2026-12-17)
+- Added native integration and detection for **YachAI (`local_yachai`)** alongside Moodle Core AI (`\core_ai\manager`), automatically respecting site configuration (`apiurl`, `apikey`, course blocklist) and the single-teacher (`<= 1`) visibility rule.
+- Added section-by-section YachAI activity orchestration with live progress UI (`runYachaiCourseJobs`), syllabus-based fallback (`ai_fallback.php`), and the mandatory teacher verification banner.
+
 ## 1.6.4 (2026-12-17)
 - Added automatic detection of Moodle Core AI (`\core_ai\manager` + `\core_ai\aiactions\generate_text`) for single-teacher courses (`<= 1` active teacher).
 - Dynamically displays the **"Create course with AI" (`Crear curso con IA`)** button when an integrated Moodle AI provider is enabled and a Syllabus file is uploaded (automatically hidden when > 1 teacher or no AI provider is active).

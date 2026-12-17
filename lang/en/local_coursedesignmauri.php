@@ -165,6 +165,12 @@ $string['erroraimultiteacherblocked'] = 'AI course creation is only available wh
 $string['erroraisyllabustextempty'] = 'Could not extract readable text from the uploaded syllabus. Please upload a text-selectable PDF, DOCX, or TXT file.';
 $string['erroraigenerationfailed'] = 'Moodle AI failed to generate the course design: {$a}';
 $string['erroraiinvalidplan'] = 'The AI response could not be parsed into a valid course structure. Please try again.';
+$string['aifallbackpagetitle'] = 'Study guide: {$a}';
+$string['yachaiprogressheading'] = 'Designing course with YachAI';
+$string['yachaiworking'] = 'Generating with YachAI...';
+$string['yachaidone'] = 'Generated';
+$string['yachaifallback'] = 'Created from syllabus';
+$string['backtocourse'] = 'Back to course';
 
 $string['privacy:metadata:local_coursedesignmauri'] = 'Stores course template definitions created or modified by users.';
 $string['privacy:metadata:local_coursedesignmauri:usermodified'] = 'The ID of the user who last created or modified the template.';

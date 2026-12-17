@@ -165,6 +165,12 @@ $string['erroraimultiteacherblocked'] = 'La creación del curso con IA solo est�
 $string['erroraisyllabustextempty'] = 'No se pudo extraer texto legible del sílabo cargado. Por favor sube un PDF con texto seleccionable, un archivo DOCX o TXT.';
 $string['erroraigenerationfailed'] = 'La IA de Moodle no pudo generar el diseño del curso: {$a}';
 $string['erroraiinvalidplan'] = 'La respuesta de la IA no tuvo un formato válido de estructura de curso. Por favor inténtalo nuevamente.';
+$string['aifallbackpagetitle'] = 'Guía de estudio: {$a}';
+$string['yachaiprogressheading'] = 'Diseñando curso con YachAI';
+$string['yachaiworking'] = 'Generando con YachAI...';
+$string['yachaidone'] = 'Creado con YachAI';
+$string['yachaifallback'] = 'Creado desde sílabo';
+$string['backtocourse'] = 'Volver al curso';
 
 $string['privacy:metadata:local_coursedesignmauri'] = 'Almacena las definiciones de plantillas de curso creadas o modificadas por los usuarios.';
 $string['privacy:metadata:local_coursedesignmauri:usermodified'] = 'ID del usuario que creó o modificó la plantilla por última vez.';
