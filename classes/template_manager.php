@@ -673,7 +673,7 @@ class template_manager {
         $modules = $DB->get_records_menu('modules', [], '', 'name, id');
         $createdactivities = 0;
         $jobs = [];
-        $existingbysec = [];
+        $existingai = [];
         if ($existingaction === 'update') {
             $premodinfo = get_fast_modinfo($course);
             foreach ($premodinfo->sections as $snum => $cmids) {
@@ -682,8 +682,29 @@ class template_manager {
                         continue;
                     }
                     $ecm = $premodinfo->cms[$ecmid];
-                    $key = $ecm->modname . '|' . core_text::strtolower(trim((string) $ecm->name));
-                    $existingbysec[(int) $snum][$key] = $ecm;
+                    $lname = core_text::strtolower(trim((string) $ecm->name));
+                    $role = null;
+                    if ($ecm->modname === 'resource'
+                        && (strpos($lname, 'presentación ppt:') === 0 || strpos($lname, 'slides (ppt):') === 0)) {
+                        $role = 'pptx';
+                    } else if ($ecm->modname === 'page'
+                        && (strpos($lname, 'guía de estudio:') === 0 || strpos($lname, 'study guide:') === 0)) {
+                        $role = 'page';
+                    } else if ($ecm->modname === 'forum'
+                        && (strpos($lname, 'foro ') === 0 || strpos($lname, 'academic forum:') === 0)) {
+                        $role = 'forum';
+                    } else if ($ecm->modname === 'assign'
+                        && (strpos($lname, 'tarea / evidencia:') === 0
+                            || strpos($lname, 'taller práctico:') === 0
+                            || strpos($lname, 'evaluación práctica:') === 0
+                            || strpos($lname, 'práctica aplicada:') === 0
+                            || strpos($lname, 'actividad práctica:') === 0
+                            || strpos($lname, 'assignment') === 0)) {
+                        $role = 'assign';
+                    }
+                    if ($role !== null && !isset($existingai[(int) $snum][$role])) {
+                        $existingai[(int) $snum][$role] = $ecm;
+                    }
                 }
             }
         }
@@ -700,23 +721,12 @@ class template_manager {
             ]);
 
             foreach ((array) ($secplan['activities'] ?? []) as $act) {
-                $targetmod = ($act['type'] === 'pptx') ? 'resource' : $act['type'];
-                $actkey = $targetmod . '|' . core_text::strtolower(trim((string) $act['name']));
-                if ($existingaction === 'update' && isset($existingbysec[$secnum][$actkey])) {
-                    $existingcm = $existingbysec[$secnum][$actkey];
-                    if ($existingcm->modname === 'page' && !empty($act['content'])) {
-                        $pagerec = $DB->get_record('page', ['id' => (int) $existingcm->instance], 'id, content');
-                        if ($pagerec && trim(strip_tags((string) $pagerec->content)) === '') {
-                            $DB->update_record('page', (object) [
-                                'id' => $pagerec->id,
-                                'content' => $act['content'],
-                                'contentformat' => FORMAT_HTML,
-                                'timemodified' => time(),
-                            ]);
-                            course_modinfo::purge_course_module_cache($course->id, (int) $existingcm->id);
-                        }
+                $role = $act['type'];
+                if ($existingaction === 'update' && isset($existingai[$secnum][$role])) {
+                    $existingcm = $existingai[$secnum][$role];
+                    if (self::update_existing_ai_activity($course, $existingcm, $act)) {
+                        continue;
                     }
-                    continue;
                 }
                 $cmid = ai_course_builder::create_section_activity($course, $secnum, $act, $modules);
                 if ($cmid) {
@@ -1925,6 +1935,122 @@ class template_manager {
         }
 
         return $repaired;
+    }
+
+    /**
+     * Updates an existing AI-generated activity in-place (preserving user data and submissions).
+     *
+     * @param stdClass $course Course record.
+     * @param \cm_info $cm Existing course module.
+     * @param array $act Normalized activity spec.
+     * @return bool True if updated in place.
+     */
+    protected static function update_existing_ai_activity(stdClass $course, \cm_info $cm, array $act): bool {
+        global $DB;
+
+        $name = core_text::substr((string) ($act['name'] ?? ''), 0, 245);
+        $intro = (string) ($act['intro'] ?? '');
+        $now = time();
+
+        if ($cm->modname === 'page') {
+            $rec = $DB->get_record('page', ['id' => (int) $cm->instance], 'id');
+            if (!$rec) {
+                return false;
+            }
+            $DB->update_record('page', (object) [
+                'id' => $rec->id,
+                'name' => $name,
+                'intro' => $intro,
+                'introformat' => FORMAT_HTML,
+                'content' => (string) ($act['content'] ?? $intro),
+                'contentformat' => FORMAT_HTML,
+                'timemodified' => $now,
+            ]);
+            course_modinfo::purge_course_module_cache($course->id, (int) $cm->id);
+            return true;
+        }
+
+        if ($cm->modname === 'forum') {
+            $rec = $DB->get_record('forum', ['id' => (int) $cm->instance], 'id');
+            if (!$rec) {
+                return false;
+            }
+            $DB->update_record('forum', (object) [
+                'id' => $rec->id,
+                'name' => $name,
+                'intro' => $intro,
+                'introformat' => FORMAT_HTML,
+                'timemodified' => $now,
+            ]);
+            course_modinfo::purge_course_module_cache($course->id, (int) $cm->id);
+            return true;
+        }
+
+        if ($cm->modname === 'assign') {
+            $rec = $DB->get_record('assign', ['id' => (int) $cm->instance], 'id');
+            if (!$rec) {
+                return false;
+            }
+            $DB->update_record('assign', (object) [
+                'id' => $rec->id,
+                'name' => $name,
+                'intro' => $intro,
+                'introformat' => FORMAT_HTML,
+                'timemodified' => $now,
+            ]);
+            $DB->set_field('grade_items', 'itemname', $name, [
+                'courseid' => $course->id,
+                'itemtype' => 'mod',
+                'itemmodule' => 'assign',
+                'iteminstance' => (int) $rec->id,
+            ]);
+            course_modinfo::purge_course_module_cache($course->id, (int) $cm->id);
+            return true;
+        }
+
+        if ($cm->modname === 'resource') {
+            $rec = $DB->get_record('resource', ['id' => (int) $cm->instance], 'id, revision');
+            if (!$rec) {
+                return false;
+            }
+            $tmppath = null;
+            if (!empty($act['slides'])) {
+                $tmppath = pptx_generator::create_pptx_temp_file(
+                    (string) ($act['coursename'] ?? $course->fullname),
+                    (string) ($act['sectiontitle'] ?? $name),
+                    (array) $act['slides']
+                );
+            }
+            if ($tmppath !== null && file_exists($tmppath)) {
+                try {
+                    $modcontext = context_module::instance((int) $cm->id);
+                    $fs = get_file_storage();
+                    $fs->delete_area_files($modcontext->id, 'mod_resource', 'content');
+                    $fs->create_file_from_pathname([
+                        'contextid' => $modcontext->id,
+                        'component' => 'mod_resource',
+                        'filearea' => 'content',
+                        'itemid' => 0,
+                        'filepath' => '/',
+                        'filename' => (string) ($act['filename'] ?? 'Presentacion.pptx'),
+                    ], $tmppath);
+                } finally {
+                    @unlink($tmppath);
+                }
+            }
+            $DB->update_record('resource', (object) [
+                'id' => $rec->id,
+                'name' => $name,
+                'intro' => $intro,
+                'introformat' => FORMAT_HTML,
+                'revision' => ((int) $rec->revision) + 1,
+                'timemodified' => $now,
+            ]);
+            course_modinfo::purge_course_module_cache($course->id, (int) $cm->id);
+            return true;
+        }
+
+        return false;
     }
 
     /**

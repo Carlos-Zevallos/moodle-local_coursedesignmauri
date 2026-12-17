@@ -400,7 +400,7 @@ class ai_course_builder {
     }
 
     /**
-     * Reconstructs readable horizontal lines from PDF BT..ET blocks using text coordinates.
+     * Reconstructs readable lines and merged table cells from PDF BT..ET blocks using X/Y coordinates.
      *
      * @param string $content Uncompressed PDF content stream.
      * @param array $cmap Optional ToUnicode CMap dictionary.
@@ -413,18 +413,74 @@ class ai_course_builder {
 
         $lines = [];
         $currentline = '';
+        $linex = 0.0;
+        $linefont = '';
+        $linefs = 9.96;
         $prevy = null;
+        $curx = 0.0;
+        $curfont = '';
+        $curfs = 9.96;
 
-        $flushline = static function () use (&$lines, &$currentline): void {
-            $trimmed = trim((string) preg_replace('/\s{2,}/', ' ', $currentline));
+        $estimatewidth = static function (string $utf8, float $fs): float {
+            $len = mb_strlen($utf8, 'UTF-8');
+            if ($len === 0) {
+                return 0.0;
+            }
+            $w = 0.0;
+            for ($i = 0; $i < $len; $i++) {
+                $ch = mb_substr($utf8, $i, 1, 'UTF-8');
+                if ($ch === ' ') {
+                    $w += $fs * 0.28;
+                } else if (strpos("ilItfjr.,;:'\"!|()[]", $ch) !== false) {
+                    $w += $fs * 0.27;
+                } else if (strpos("mwMW@", $ch) !== false) {
+                    $w += $fs * 0.78;
+                } else if ($ch >= 'A' && $ch <= 'Z') {
+                    $w += $fs * 0.62;
+                } else {
+                    $w += $fs * 0.49;
+                }
+            }
+            return $w;
+        };
+
+        $flushline = static function () use (
+            &$lines,
+            &$currentline,
+            &$linex,
+            &$prevy,
+            &$linefont,
+            &$linefs
+        ): void {
+            $trimmed = trim((string) preg_replace('/[ \t]{2,}/', ' ', $currentline));
             if ($trimmed !== '') {
-                $lines[] = $trimmed;
+                $lines[] = [
+                    'x' => $linex,
+                    'y' => $prevy ?? 0.0,
+                    'font' => $linefont,
+                    'fs' => $linefs,
+                    'text' => $trimmed,
+                ];
             }
             $currentline = '';
         };
 
+        $appendfragment = static function (
+            string $frag,
+            float $fs,
+            float $kernadvance
+        ) use (&$currentline, &$curx, $estimatewidth): void {
+            if ($frag === '') {
+                $curx += $kernadvance;
+                return;
+            }
+            $currentline .= $frag;
+            $curx += $estimatewidth($frag, $fs) + $kernadvance;
+        };
+
         $oppattern = '/'
-            . '([\-0-9.]+)\s+([\-0-9.]+)\s+([\-0-9.]+)\s+([\-0-9.]+)\s+([\-0-9.]+)\s+([\-0-9.]+)\s+Tm'
+            . '(\/F[0-9A-Za-z_]+)\s+([0-9.]+)\s+Tf'
+            . '|([\-0-9.]+)\s+([\-0-9.]+)\s+([\-0-9.]+)\s+([\-0-9.]+)\s+([\-0-9.]+)\s+([\-0-9.]+)\s+Tm'
             . '|([\-0-9.]+)\s+([\-0-9.]+)\s+T[dD]'
             . '|\bT\*'
             . '|\(((?:\\\\.|[^\\\\()])*)\)\s*[\'"]?Tj'
@@ -438,38 +494,124 @@ class ai_course_builder {
             }
 
             foreach ($ops as $op) {
-                if (isset($op[6]) && $op[6] !== '') {
-                    $newy = (float) $op[6];
+                if (isset($op[1]) && $op[1] !== '') {
+                    $curfont = $op[1];
+                    $fsval = (float) ($op[2] ?? 9.96);
+                    if ($fsval > 1.0 && $fsval < 72.0) {
+                        $curfs = $fsval;
+                    }
+                    if ($currentline === '') {
+                        $linefont = $curfont;
+                        $linefs = $curfs;
+                    }
+                } else if (isset($op[8]) && $op[8] !== '') {
+                    $newx = (float) $op[7];
+                    $newy = (float) $op[8];
                     if ($prevy !== null && abs($newy - $prevy) > 2.5) {
                         $flushline();
-                    } else if ($currentline !== '' && !str_ends_with($currentline, ' ')) {
+                    }
+                    if ($currentline === '') {
+                        $linex = $newx;
+                        $linefont = $curfont;
+                        $linefs = $curfs;
+                    } else if (($newx - $curx) > ($curfs * 0.22) && !str_ends_with($currentline, ' ')) {
                         $currentline .= ' ';
                     }
+                    $curx = $newx;
                     $prevy = $newy;
-                } else if (isset($op[8]) && $op[8] !== '') {
-                    $dy = (float) $op[8];
+                } else if (isset($op[10]) && $op[10] !== '') {
+                    $dx = (float) $op[9];
+                    $dy = (float) $op[10];
                     if (abs($dy) > 2.0) {
                         $flushline();
-                    } else if ($currentline !== '' && !str_ends_with($currentline, ' ')) {
+                    }
+                    if ($currentline === '') {
+                        $linex = ($prevy !== null) ? ($linex + $dx) : $dx;
+                        $linefont = $curfont;
+                        $linefs = $curfs;
+                    } else if ($dx > ($curfs * 0.22) && !str_ends_with($currentline, ' ')) {
                         $currentline .= ' ';
                     }
+                    $curx += $dx;
                     if ($prevy !== null) {
                         $prevy += $dy;
                     }
                 } else if (strpos($op[0], 'T*') !== false) {
                     $flushline();
-                } else if (isset($op[9]) && $op[9] !== '') {
-                    $currentline .= self::unescape_pdf_string($op[9]);
-                } else if (isset($op[10]) && $op[10] !== '') {
-                    $currentline .= self::decode_pdf_hex_string($op[10], $cmap);
                 } else if (isset($op[11]) && $op[11] !== '') {
-                    $currentline .= self::decode_pdf_tj_array($op[11], $cmap);
+                    $appendfragment(self::unescape_pdf_string($op[11]), $curfs, 0.0);
+                } else if (isset($op[12]) && $op[12] !== '') {
+                    $appendfragment(self::decode_pdf_hex_string($op[12], $cmap), $curfs, 0.0);
+                } else if (isset($op[13]) && $op[13] !== '') {
+                    [$frag, $kernpts] = self::decode_pdf_tj_array($op[13], $cmap, $curfs);
+                    $appendfragment($frag, $curfs, $kernpts);
                 }
             }
         }
 
         $flushline();
-        return implode("\n", $lines);
+
+        // Rejoin wrapped soft line breaks inside the same table cell / paragraph cleanly.
+        $merged = [];
+        $headpat = '/^(?:I+|V|VI+|VII+|VIII+|IX|X|XI|XII)\.\s|'
+            . '^(?:SEMANA|SESI[OÓ]N|UNIDAD|M[OÓ]DULO|DESEMPE[ÑN]OS|PRODUCTOS|'
+            . 'INVESTIGACI[OÓ]N|RESPONSABILIDAD|BIBLIOGRAF|RECURSOS|\d+\s*[°º]|\d+\.\d+\.)\b/iu';
+
+        foreach ($lines as $entry) {
+            if (empty($merged)) {
+                $merged[] = $entry;
+                continue;
+            }
+            $lastidx = count($merged) - 1;
+            $prev = $merged[$lastidx];
+            $ystep = $prev['y'] - $entry['y'];
+            $samecol = abs($entry['x'] - $prev['x']) <= 14.0;
+            $samefont = ($entry['font'] === '' || $prev['font'] === '' || $entry['font'] === $prev['font']);
+            $wrappedstep = ($ystep > 2.5 && $ystep <= max(16.5, $prev['fs'] * 1.9));
+            $prevcomplete = (bool) preg_match('/[.?!:]$/u', $prev['text']);
+            $nextheading = (bool) preg_match($headpat, $entry['text']);
+
+            if ($samecol && $samefont && $wrappedstep && !$prevcomplete && !$nextheading) {
+                if (preg_match('/[^\s]-$/u', $prev['text']) && preg_match('/^[a-záéíóúñ]/u', $entry['text'])) {
+                    $merged[$lastidx]['text'] = substr($prev['text'], 0, -1) . $entry['text'];
+                } else {
+                    $merged[$lastidx]['text'] = $prev['text'] . ' ' . $entry['text'];
+                }
+                $merged[$lastidx]['y'] = $entry['y'];
+            } else {
+                $merged[] = $entry;
+            }
+        }
+
+        $out = [];
+        foreach ($merged as $m) {
+            $out[] = self::fix_pdf_word_splits($m['text']);
+        }
+        return implode("\n", $out);
+    }
+
+    /**
+     * Repairs common PDF CMap/kerning word splits inside extracted Spanish syllabus text.
+     *
+     * @param string $text Extracted line.
+     * @return string
+     */
+    protected static function fix_pdf_word_splits(string $text): string {
+        $text = trim((string) preg_replace('/[ \t]{2,}/', ' ', $text));
+        $replacements = [
+            '/\bidentifica\s+ci[oó]n\b/iu' => 'identificación',
+            '/\borganiza\s+ci[oó]n\b/iu' => 'organización',
+            '/\bestimaci\s+[oó]n\b/iu' => 'estimación',
+            '/\bmuestr\s+eo\b/iu' => 'muestreo',
+            '/\br\s+edacci[oó]n\b/iu' => 'redacción',
+            '/\b([a-záéíóúñ]{4,})\s+(ci[oó]n|ciones|miento|mientos)\b/iu' => '$1$2',
+            '/\bIII\.(COMPETENCIAS)\b/iu' => 'III. $1',
+            '/\bIV\.(PLANEACI[OÓ]N)\b/iu' => 'IV. $1',
+        ];
+        foreach ($replacements as $pat => $rep) {
+            $text = (string) preg_replace($pat, $rep, $text);
+        }
+        return $text;
     }
 
     /**
@@ -477,10 +619,12 @@ class ai_course_builder {
      *
      * @param string $inner Inner contents of [...] TJ.
      * @param array $cmap ToUnicode CMap lookup.
-     * @return string
+     * @param float $fontsize Current font size in points.
+     * @return array{0: string, 1: float} [decoded_text, kerning_advance_pts]
      */
-    protected static function decode_pdf_tj_array(string $inner, array $cmap): string {
+    protected static function decode_pdf_tj_array(string $inner, array $cmap, float $fontsize = 9.96): array {
         $buf = '';
+        $kernpts = 0.0;
         $pattern = '/\(((?:\\\\.|[^\\\\()])*)\)|<([0-9A-Fa-f]+)>|(-?\d+(?:\.\d+)?)/s';
         if (preg_match_all($pattern, $inner, $parts, PREG_SET_ORDER)) {
             foreach ($parts as $p) {
@@ -489,13 +633,15 @@ class ai_course_builder {
                 } else if (isset($p[2]) && $p[2] !== '') {
                     $buf .= self::decode_pdf_hex_string($p[2], $cmap);
                 } else if (isset($p[3]) && $p[3] !== '') {
-                    if ((float) $p[3] < -180 && $buf !== '' && !str_ends_with($buf, ' ')) {
+                    $val = (float) $p[3];
+                    $kernpts += (-$val / 1000.0) * $fontsize;
+                    if ($val < -450 && $buf !== '' && !str_ends_with($buf, ' ')) {
                         $buf .= ' ';
                     }
                 }
             }
         }
-        return $buf;
+        return [$buf, $kernpts];
     }
 
     /**
@@ -978,16 +1124,29 @@ class ai_course_builder {
             $rawlines = array_values(array_filter($wk['lines'], static function ($l) {
                 return trim($l) !== '' && !preg_match('/^(?:\d+H?|SEMANA|SESI[OÓ]N|HORAS)$/iu', trim($l));
             }));
-            $firsttopic = $rawlines[0] ?? '';
-            $title = core_text::substr(trim((string) preg_replace('/\b\d+\s*H\.?$/i', '', $firsttopic)), 0, 120);
-            $strategy = '';
-            $stratpat = '/^(?:Presentaci[oó]n|Taller|Resoluci[oó]n|An[aá]lisis|Estudio|Pr[aá]ctica|Exposici[oó]n|Foro)/iu';
+            $stratpat = '/^(?:Presentaci[oó]n\s+del\s+S[IÍ]LABO|Exposici[oó]n|Taller|Resoluci[oó]n|'
+                . 'An[aá]lisis|Estudio|Pr[aá]ctica|Foro|Debate|Evaluaci[oó]n|Examen|'
+                . 'A\s+partir\s+de|Los\s+estudiantes)/iu';
+            $contentlines = [];
+            $strategylines = [];
             foreach ($rawlines as $rl) {
-                if (preg_match($stratpat, $rl)) {
-                    $strategy = $rl;
-                    break;
+                $cleanrl = trim((string) preg_replace('/\b\d+\s*(?:HT|HP|H\.?)\b/iu', '', $rl));
+                if ($cleanrl === '') {
+                    continue;
+                }
+                if (preg_match($stratpat, $cleanrl)) {
+                    $strategylines[] = $cleanrl;
+                } else if (!preg_match('/^(?:PRODUCTOS|INVESTIGACI[OÓ]N|RESPONSABILIDAD|BIBLIOGRAF|RECURSOS)\b/iu', $cleanrl)) {
+                    $contentlines[] = $cleanrl;
                 }
             }
+
+            $firsttopic = !empty($contentlines) ? $contentlines[0] : ($strategylines[0] ?? ($rawlines[0] ?? ''));
+            $title = self::trim_dangling_spanish_stopword(
+                core_text::substr(trim((string) preg_replace('/\b\d+\s*(?:HT|HP|H\.?)\b/iu', '', $firsttopic)), 0, 140)
+            );
+            $strategy = !empty($strategylines) ? implode(' ', array_slice($strategylines, 0, 2)) : '';
+            $orderedtopics = !empty($contentlines) ? array_merge($contentlines, $strategylines) : $rawlines;
 
             $unitproduct = $wk['product'];
             $unitbib = $wk['bibliography'];
@@ -1014,9 +1173,9 @@ class ai_course_builder {
             $prevunit = $wk['unit'];
             $items[] = [
                 'title' => $title,
-                'unit' => $wk['unit'],
+                'unit' => self::trim_dangling_spanish_stopword($wk['unit']),
                 'strategy' => $strategy,
-                'topics' => $rawlines,
+                'topics' => $orderedtopics,
                 'product' => $isunitend ? $unitproduct : '',
                 'resources' => $unitres,
                 'bibliography' => $unitbib,
@@ -1234,8 +1393,12 @@ class ai_course_builder {
             return '';
         };
 
-        $sumilla = $sectiontext('II\.\s*SUMILLA', '\s+(?:III+\s*\.|3\s*\.|COMPETENCIAS)\b');
-        $sumilla = (string) preg_replace('/\s*(?:III+\s*\.?\s*COMPETENCIAS|3\.1\.\s*Competencias).*$/isu', '', $sumilla);
+        $sumilla = $sectiontext('II\.\s*SUMILLA', '\s*(?:\r?\n|\s)\s*(?:III+\s*\.|3\s*\.|COMPETENCIAS)\b');
+        $sumilla = (string) preg_replace(
+            '/(?:\s*(?:III|IV|V)+\s*\.\s*(?:COMPETENCIAS|PLANEACI[OÓ]N).*|\s+(?:III|IV)\.?|\s+3\.1\.\s*Competencias.*)$/isu',
+            '',
+            $sumilla
+        );
         $sumilla = trim($sumilla);
 
         $competencias = $sectiontext('III\.\s*COMPETENCIAS', '\s+(?:IV\.|PLANEACI[OÓ]N)\b');
@@ -1246,7 +1409,7 @@ class ai_course_builder {
 
         $domainphrase = self::extract_course_domain_phrase($coursename, $sumilla);
 
-        $welcome = '<p class="font-weight-bold fw-bold mb-2">' . s($coursename) . '</p>';
+        $welcome = '';
         $sumillahtml = self::format_justified_paragraphs(core_text::substr($sumilla, 0, 2200));
         if ($sumillahtml !== '') {
             $welcome .= '<div class="local-cdm-welcome-sumilla" style="text-align: justify;">'
@@ -1373,7 +1536,26 @@ class ai_course_builder {
     }
 
     /**
-     * Derives a concise, descriptive topic title (without week/unit prefixes or noisy codes).
+     * Strips trailing incomplete Spanish articles, prepositions, or conjunctions from titles/clauses.
+     *
+     * @param string $text Candidate phrase.
+     * @return string
+     */
+    protected static function trim_dangling_spanish_stopword(string $text): string {
+        $text = trim($text, " \t\n\r\0\x0B.,;:-");
+        $stoppat = '/\s+(?:de|del|la|el|los|las|un|una|unos|unas|y|e|o|u|en|a|al|para|por|con|sin|su|sus|que|sobre|entre)$/iu';
+        for ($i = 0; $i < 4; $i++) {
+            $next = trim((string) preg_replace($stoppat, '', $text), " \t\n\r\0\x0B.,;:-");
+            if ($next === $text || core_text::strlen($next) < 6) {
+                break;
+            }
+            $text = $next;
+        }
+        return $text;
+    }
+
+    /**
+     * Derives a concise, complete topic title (without week/unit prefixes or redundant type labels).
      *
      * @param string $secname Section title.
      * @param string[] $cleanbullets Cleaned syllabus topic lines.
@@ -1381,40 +1563,55 @@ class ai_course_builder {
      */
     protected static function build_concise_activity_topic(string $secname, array $cleanbullets): string {
         $stripper = static function (string $text): string {
-            $s = trim($text);
+            $s = self::fix_pdf_word_splits(trim($text));
             $s = (string) preg_replace('/^(?:Semana|Week|Unidad|Unit|Sesi[oó]n)\s*\d+\s*[:.\-\s]*/iu', '', $s);
             $s = (string) preg_replace('/^\d+\s*[°º]\s*(?:\(\s*\d+\s*\))?\s*[:.\-\s]*/iu', '', $s);
+            $s = (string) preg_replace(
+                '/^(?:Taller\s+pr[aá]ctico|Taller\s+integrador|Pr[aá]ctica|Evaluaci[oó]n)\s*(?:de|sobre)?\s*/iu',
+                '',
+                $s
+            );
             $s = (string) preg_replace('/\b\d+\s*(?:HT|HP|H\.?)\b/iu', '', $s);
-            $s = (string) preg_replace('/\bmuestr\s+eo\b/iu', 'muestreo', $s);
-            return trim((string) preg_replace('/\s{2,}/', ' ', $s), " .:-");
+            return self::trim_dangling_spanish_stopword($s);
         };
 
-        $candidates = [$stripper($secname)];
+        $candidates = [];
         foreach ($cleanbullets as $b) {
             $cleanb = $stripper($b);
-            if ($cleanb === '' || core_text::strlen($cleanb) < 8) {
+            if ($cleanb === '' || core_text::strlen($cleanb) < 10) {
                 continue;
             }
             $skippat = '/^(?:Presentaci[oó]n\s+del\s+S[IÍ]LABO|Exposici[oó]n\s+dialogada|'
-                . 'PRODUCTOS|BIBLIOGRAF|RECURSOS)\b/iu';
+                . 'A\s+partir\s+de|Los\s+estudiantes|PRODUCTOS|BIBLIOGRAF|RECURSOS)\b/iu';
             if (preg_match($skippat, $cleanb)) {
                 continue;
             }
             $candidates[] = $cleanb;
         }
+        $candidates[] = $stripper($secname);
 
         foreach ($candidates as $cand) {
             if ($cand !== '' && !preg_match('/^Presentaci[oó]n\s+del\s+S[IÍ]LABO/iu', $cand)) {
-                $first = trim((string) preg_split('/\s*[;:]\s*/', $cand)[0]);
-                return core_text::substr($first !== '' ? $first : $cand, 0, 95);
+                $parts = preg_split('/\s*[.;]\s*/', $cand);
+                $first = trim((string) ($parts[0] ?? ''));
+                if ($first !== '' && core_text::strlen($first) >= 10) {
+                    $chosen = $first;
+                } else {
+                    $chosen = $cand;
+                }
+                if (core_text::strlen($chosen) > 95) {
+                    $chosen = self::trim_dangling_spanish_stopword(core_text::substr($chosen, 0, 95));
+                }
+                return core_text::strtoupper(core_text::substr($chosen, 0, 1)) . core_text::substr($chosen, 1);
             }
         }
 
-        return core_text::substr($candidates[0] !== '' ? $candidates[0] : $secname, 0, 95);
+        $fallback = $stripper($secname);
+        return $fallback !== '' ? $fallback : core_text::substr($secname, 0, 95);
     }
 
     /**
-     * Joins up to 3 concrete syllabus concepts into a natural Spanish clause.
+     * Joins up to 3 concrete, complete syllabus concepts into a natural Spanish clause.
      *
      * @param string[] $cleanbullets Cleaned syllabus lines.
      * @param string $fallback Fallback topic phrase.
@@ -1423,17 +1620,19 @@ class ai_course_builder {
     protected static function build_concepts_clause(array $cleanbullets, string $fallback): string {
         $items = [];
         foreach ($cleanbullets as $b) {
-            $t = trim((string) preg_replace('/\b\d+\s*(?:HT|HP|H\.?)\b/iu', '', $b));
-            $t = (string) preg_replace('/\bmuestr\s+eo\b/iu', 'muestreo', $t);
-            $t = trim((string) preg_replace('/\s{2,}/', ' ', $t), " .:-");
-            if (core_text::strlen($t) < 6) {
+            $t = self::fix_pdf_word_splits(trim((string) preg_replace('/\b\d+\s*(?:HT|HP|H\.?)\b/iu', '', $b)));
+            $t = trim((string) preg_replace('/^(?:Semana|Unidad)\s*\d+\s*[:.\-\s]*/iu', '', $t));
+            if (core_text::strlen($t) < 8) {
                 continue;
             }
-            if (preg_match('/^(?:Exposici[oó]n\s+dialogada|Taller\s+pr[aá]ctico|PRODUCTOS|BIBLIOGRAF|RECURSOS)\b/iu', $t)) {
+            if (preg_match('/^(?:Presentaci[oó]n\s+del\s+S[IÍ]LABO|PRODUCTOS|BIBLIOGRAF|RECURSOS)\b/iu', $t)) {
                 continue;
             }
-            $items[] = core_text::substr($t, 0, 110);
-            if (count($items) >= 3) {
+            $t = self::trim_dangling_spanish_stopword(core_text::substr($t, 0, 140));
+            if ($t !== '') {
+                $items[] = $t;
+            }
+            if (count($items) >= 2) {
                 break;
             }
         }
@@ -1444,8 +1643,7 @@ class ai_course_builder {
         if (count($items) === 1) {
             return $items[0];
         }
-        $last = array_pop($items);
-        return implode(', ', $items) . ' y ' . $last;
+        return $items[0] . ' y ' . $items[1];
     }
 
     /**
@@ -1553,7 +1751,7 @@ class ai_course_builder {
             'content' => self::build_study_guide_html($secname, $unit, $strategy, $cleanbullets, $product, $biblio),
         ];
 
-        // 3. Topic-specific Forum activity with welcome context and structured participation instructions.
+        // 3. Topic-specific Forum activity with complete sentences and structured participation instructions.
         $joined = core_text::strtolower($strategy . ' ' . $resourcesnote . ' ' . implode(' ', $cleanbullets));
         $wantsforum = $isunitstart
             || strpos($joined, 'foro') !== false
@@ -1571,19 +1769,19 @@ class ai_course_builder {
                 ? 'Foro de análisis de casos: ' . $concisetopic
                 : 'Foro de debate: ' . $concisetopic;
 
-            $unitclause = $unit !== '' ? ' de la ' . $unit : '';
+            $unitclause = $unit !== '' ? ' correspondientes a la ' . self::trim_dangling_spanish_stopword($unit) : '';
             $forumintro = '<p style="text-align: justify;">'
-                . 'Bienvenidos al foro de debate correspondiente a <strong>' . s($sectionlabel) . '</strong>: '
-                . s($concisetopic) . '. Este espacio está destinado al análisis reflexivo y a la evaluación crítica '
-                . 'sobre <strong>' . s($conceptsclause) . '</strong> en ' . s($domainphrase) . '.'
+                . 'Bienvenidos al foro de debate de la <strong>' . s($sectionlabel) . '</strong>: '
+                . s($concisetopic) . '. Este espacio está destinado al análisis reflexivo y a la discusión '
+                . 'argumentada sobre <strong>' . s($conceptsclause) . '</strong> en ' . s($domainphrase) . '.'
                 . '</p>'
                 . '<p class="mb-1"><strong>Instrucciones de participación:</strong></p>'
                 . '<ul>'
-                . '<li>Participe activamente en los hilos de discusión abiertos para ' . s($sectionlabel) . '.</li>'
+                . '<li>Participe activamente en los hilos de discusión planteados para la ' . s($sectionlabel) . '.</li>'
                 . '<li>Fundamente sus aportes integrando los conceptos revisados sobre '
                 . s($conceptsclause) . s($unitclause) . '.</li>'
                 . '<li>Comente de manera constructiva y respetuosa las intervenciones de al menos uno '
-                . 'de sus compañeros para enriquecer el análisis.</li>'
+                . 'de sus compañeros para enriquecer el debate.</li>'
                 . '</ul>';
 
             $activities[] = [
@@ -1594,7 +1792,7 @@ class ai_course_builder {
             ];
         }
 
-        // 4. Topic-specific Assignment / Practical Workshop activity tailored to the week's concepts & deliverable.
+        // 4. Strictly classified Assignment (Evaluación, Taller práctico, or Práctica aplicada).
         $wantstask = $isunitend
             || $product !== ''
             || strpos($joined, 'taller') !== false
@@ -1607,36 +1805,53 @@ class ai_course_builder {
             || strpos($joined, 'informe') !== false
             || strpos($joined, 'investigaci') !== false;
         if ($wantstask) {
-            if ($isunitend && $product !== '') {
-                $cleanprod = core_text::substr(trim($product), 0, 95);
-                $tasktitle = 'Taller práctico: ' . ($concisetopic !== '' ? $concisetopic : $cleanprod);
-                $taskgoal = 'elaborar la evidencia solicitada (' . $cleanprod . ')';
-            } else if (strpos($joined, 'examen') !== false || strpos($joined, 'evaluaci') !== false) {
+            $cleanprod = self::trim_dangling_spanish_stopword(core_text::substr(trim($product), 0, 110));
+            $iseval = (strpos($joined, 'examen') !== false
+                || strpos($joined, 'evaluaci') !== false
+                || strpos($joined, 'prueba') !== false);
+            $istaller = (!$iseval && strpos($joined, 'taller') !== false);
+
+            if ($iseval) {
                 $tasktitle = 'Evaluación práctica: ' . $concisetopic;
-                $taskgoal = 'resolver los ejercicios y casos aplicados de la sesión';
-            } else {
+                $tasklead = 'En esta evaluación práctica correspondiente a la <strong>' . s($sectionlabel)
+                    . '</strong> demostrarás el dominio de los aprendizajes sobre <strong>'
+                    . s($conceptsclause) . '</strong> aplicados a ' . s($domainphrase) . '.';
+            } else if ($istaller) {
                 $tasktitle = 'Taller práctico: ' . $concisetopic;
-                $taskgoal = 'procesar, analizar e interpretar resultados prácticos según la guía de estudio';
+                $taskgoal = ($isunitend && $cleanprod !== '')
+                    ? 'elaborar la evidencia del taller (' . $cleanprod . ')'
+                    : 'desarrollar los ejercicios aplicados y analizar los resultados obtenidos';
+                $tasklead = 'En este taller práctico correspondiente a la <strong>' . s($sectionlabel)
+                    . '</strong> aplicarás los conocimientos sobre <strong>' . s($conceptsclause)
+                    . '</strong> para ' . s($taskgoal) . ' en ' . s($domainphrase) . '.';
+            } else {
+                $tasktitle = 'Práctica aplicada: ' . $concisetopic;
+                $taskgoal = ($isunitend && $cleanprod !== '')
+                    ? 'presentar la evidencia solicitada (' . $cleanprod . ')'
+                    : 'resolver los casos y ejercicios planteados según los contenidos de la sesión';
+                $tasklead = 'En esta actividad práctica correspondiente a la <strong>' . s($sectionlabel)
+                    . '</strong> trabajarás con los fundamentos de <strong>' . s($conceptsclause)
+                    . '</strong> para ' . s($taskgoal) . ' en ' . s($domainphrase) . '.';
             }
 
-            $taskintro = '<p style="text-align: justify;">'
-                . 'En esta actividad práctica correspondiente a <strong>' . s($sectionlabel) . '</strong> aplicarás '
-                . 'los conocimientos teóricos aprendidos sobre <strong>' . s($conceptsclause) . '</strong> para '
-                . s($taskgoal) . ', orientados a ' . s($domainphrase) . '.'
-                . '</p>';
-
+            $taskintro = '<p style="text-align: justify;">' . $tasklead . '</p>';
             $bullets = [];
             if ($strategy !== '') {
-                $bullets[] = 'Desarrolle la actividad siguiendo la estrategia planteada en el sílabo: ' . s($strategy) . '.';
-            } else {
-                $bullets[] = 'Desarrolle los procedimientos solicitados utilizando los materiales y la guía de '
+                $cleanstrat = self::trim_dangling_spanish_stopword($strategy);
+                if ($cleanstrat !== '') {
+                    $bullets[] = 'Desarrolle la actividad conforme a la orientación metodológica del sílabo: '
+                        . s($cleanstrat) . '.';
+                }
+            }
+            if (empty($bullets)) {
+                $bullets[] = 'Desarrolle los procedimientos indicados apoyándose en la presentación y guía de estudio de la '
                     . s($sectionlabel) . '.';
             }
-            if ($product !== '') {
-                $bullets[] = 'Entregable esperado de la unidad: <strong>' . s($product) . '</strong>.';
+            if ($cleanprod !== '') {
+                $bullets[] = 'Evidencia o producto a entregar: <strong>' . s($cleanprod) . '</strong>.';
             } else {
-                $bullets[] = 'Adjunte su documento o archivo desarrollado con conclusiones claras y ordenadas '
-                    . 'antes de la fecha de cierre.';
+                $bullets[] = 'Adjunte su archivo con desarrollo completo, tablas o interpretaciones y conclusiones '
+                    . 'antes de la fecha límite.';
             }
             $taskintro .= '<p class="mb-1"><strong>Indicaciones de desarrollo y entrega:</strong></p><ul>';
             foreach ($bullets as $b) {

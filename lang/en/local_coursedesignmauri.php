@@ -182,8 +182,8 @@ $string['defaultactivitysubtitle'] = 'Practical Activity & Learning Evidence';
 $string['defaultfinalproduct'] = 'Final integrative evaluation product';
 $string['aiforumtitle'] = 'Academic Forum: {$a}';
 $string['aiforumintro'] = 'Share your analysis, legal/technical arguments, and questions on: {$a}.';
-$string['aiassigntitle'] = 'Assignment / Evidence: {$a}';
-$string['aiassignintro'] = 'Complete and submit the scheduled workshop, practice, or assessment activity for {$a}.';
+$string['aiassigntitle'] = 'Applied Practice: {$a}';
+$string['aiassignintro'] = 'Complete and submit the scheduled practical activity for {$a}.';
 $string['aimethodologyevaltitle'] = 'Methodology, Evaluation & Bibliography';
 $string['aimethodologyevalintro'] = 'General course guidelines, assessment criteria, and references extracted from the syllabus.';
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.0 (2026-12-17)
+- Rebuilt PDF coordinate text extraction in `ai_course_builder::parse_pdf_text_operators()` using advance-width gap calculation, `-450` `TJ` kerning threshold, same-column cell wrapping merge, and Spanish word-split cleanup (`identificación`, `organización`, `muestreo`, `redacción`).
+- Fixed Welcome banner (`Bienvenidos al curso`) so only the justified Sumilla extract (with zero trailing `III.` / `COMPETENCIAS` leak and no extra course title line inside the body) plus the auto-detected `Docente:` footer are shown.
+- Upgraded `extract_syllabus_weeks()` and `build_section_activities_plan()` to separate syllabus strategies from core concepts, trim dangling stopwords, strictly classify `Evaluación práctica`, `Taller práctico`, or `Práctica aplicada`, and prevent redundant prefixes.
+- Upgraded `template_manager::apply_ai_course_from_syllabus()` with in-place updates (`update_existing_ai_activity()`) so existing AI-generated modules update cleanly without creating duplicates.
+
 ## 1.6.9 (2026-12-17)
 - Converted the teacher verification notice (`"Estimado docente debe verificar el contenido del curso y actualizar la información"`) into a dismissible popup modal (`initAiNoticeModal`) restricted strictly to users with teacher/editor roles (never displayed to students and no longer inserted as a static Section 0 label).
 - Refined AI Welcome banner (`Bienvenidos al curso`) to display only a clean, reflowed, and justified Sumilla extract (eliminating PDF line breaks and trailing headings like `III. COMPETENCIAS`), plus an automatically detected course teacher footer (`Docente: ...`).

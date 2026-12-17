@@ -182,8 +182,8 @@ $string['defaultactivitysubtitle'] = 'Actividad práctica y evidencia de aprendi
 $string['defaultfinalproduct'] = 'Evaluación integradora final';
 $string['aiforumtitle'] = 'Foro académico: {$a}';
 $string['aiforumintro'] = 'Participa compartiendo tu análisis, sustento académico y consultas sobre: {$a}.';
-$string['aiassigntitle'] = 'Tarea / Evidencia: {$a}';
-$string['aiassignintro'] = 'Desarrolla y entrega la actividad práctica, taller o evaluación programada para {$a}.';
+$string['aiassigntitle'] = 'Práctica aplicada: {$a}';
+$string['aiassignintro'] = 'Desarrolla y entrega la actividad práctica programada para {$a}.';
 $string['aimethodologyevaltitle'] = 'Metodología, Evaluación y Bibliografía';
 $string['aimethodologyevalintro'] = 'Lineamientos metodológicos, sistema de evaluación y referencias bibliográficas del sílabo.';
 
