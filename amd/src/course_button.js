@@ -100,6 +100,103 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
     }
 
     /**
+     * Renders a centered teacher-only verification popup modal after AI course creation.
+     *
+     * @param {Number} courseId Course ID
+     * @param {Object} noticeCfg Verification modal payload
+     */
+    function showAiTeacherNoticeModal(courseId, noticeCfg) {
+        if (!noticeCfg || !noticeCfg.message || !noticeCfg.token) {
+            return;
+        }
+        if (document.getElementById('local-cdm-ainotice-modal')) {
+            return;
+        }
+        const storageKey = 'local_cdm_ainotice_' + String(courseId || 0) + '_' + String(noticeCfg.token);
+        try {
+            if (window.localStorage && window.localStorage.getItem(storageKey) === '1') {
+                return;
+            }
+        } catch (ignore) {
+            // Continue when localStorage is unavailable.
+        }
+
+        const overlay = document.createElement('div');
+        overlay.id = 'local-cdm-ainotice-modal';
+        overlay.className = 'local-cdm-modal-backdrop';
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.setAttribute('aria-labelledby', 'local-cdm-ainotice-title');
+
+        const dialog = document.createElement('div');
+        dialog.className = 'local-cdm-modal-dialog card shadow-lg';
+
+        const header = document.createElement('div');
+        header.className = 'local-cdm-modal-header d-flex justify-content-between align-items-center';
+        const title = document.createElement('h5');
+        title.id = 'local-cdm-ainotice-title';
+        title.className = 'mb-0 font-weight-bold fw-bold text-warning';
+        const icon = document.createElement('i');
+        icon.className = 'icon fa fa-exclamation-triangle mr-2 me-2';
+        icon.setAttribute('aria-hidden', 'true');
+        title.appendChild(icon);
+        title.appendChild(document.createTextNode(noticeCfg.title || 'Aviso'));
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'local-cdm-modal-close';
+        closeBtn.setAttribute('aria-label', noticeCfg.ackLabel || 'OK');
+        closeBtn.textContent = '\u00d7';
+
+        header.appendChild(title);
+        header.appendChild(closeBtn);
+
+        const body = document.createElement('div');
+        body.className = 'local-cdm-modal-body';
+        const msg = document.createElement('p');
+        msg.className = 'mb-0 font-weight-bold fw-semibold';
+        msg.textContent = noticeCfg.message;
+        body.appendChild(msg);
+
+        const footer = document.createElement('div');
+        footer.className = 'local-cdm-modal-footer text-right text-end';
+        const ackBtn = document.createElement('button');
+        ackBtn.type = 'button';
+        ackBtn.className = 'btn btn-primary';
+        ackBtn.textContent = noticeCfg.ackLabel || 'Entendido';
+        footer.appendChild(ackBtn);
+
+        dialog.appendChild(header);
+        dialog.appendChild(body);
+        dialog.appendChild(footer);
+        overlay.appendChild(dialog);
+
+        const dismiss = function() {
+            try {
+                if (window.localStorage) {
+                    window.localStorage.setItem(storageKey, '1');
+                }
+            } catch (ignore) {
+                // Ignore storage errors.
+            }
+            if (overlay.parentNode) {
+                overlay.parentNode.removeChild(overlay);
+            }
+        };
+
+        closeBtn.addEventListener('click', dismiss);
+        ackBtn.addEventListener('click', dismiss);
+        overlay.addEventListener('click', function(e) {
+            if (e.target === overlay) {
+                dismiss();
+            }
+        });
+
+        document.body.appendChild(overlay);
+        ackBtn.focus();
+    }
+
+    /**
      * Shows a Moodle notification error dialog.
      *
      * @param {String} message Error message
@@ -236,6 +333,9 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
             const logosEnabled = !(extraCfg && extraCfg.logosEnabled === false);
             normalizeWelcomeRowLayout(logosEnabled);
             initLogoBoxes(extraCfg);
+            if (extraCfg && extraCfg.aiNotice) {
+                showAiTeacherNoticeModal(extraCfg.courseId, extraCfg.aiNotice);
+            }
 
             if (!applyUrl || document.getElementById('local-coursedesignmauri-btn')) {
                 return;
@@ -282,6 +382,16 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
          */
         initWelcomeLayout: function(logosEnabled) {
             normalizeWelcomeRowLayout(logosEnabled !== false);
+        },
+
+        /**
+         * Displays the AI verification popup modal for course teachers.
+         *
+         * @param {Number} courseId Course ID
+         * @param {Object} noticeCfg Verification modal payload
+         */
+        initAiNoticeModal: function(courseId, noticeCfg) {
+            showAiTeacherNoticeModal(courseId, noticeCfg);
         },
 
         /**

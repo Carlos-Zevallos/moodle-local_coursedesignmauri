@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.9 (2026-12-17)
+- Converted the teacher verification notice (`"Estimado docente debe verificar el contenido del curso y actualizar la información"`) into a dismissible popup modal (`initAiNoticeModal`) restricted strictly to users with teacher/editor roles (never displayed to students and no longer inserted as a static Section 0 label).
+- Refined AI Welcome banner (`Bienvenidos al curso`) to display only a clean, reflowed, and justified Sumilla extract (eliminating PDF line breaks and trailing headings like `III. COMPETENCIAS`), plus an automatically detected course teacher footer (`Docente: ...`).
+- Upgraded AI Forum (`Foro de análisis de casos` / `Foro de debate`) and Assignment (`Taller práctico` / `Evaluación práctica`) builders to craft topic-specific titles and actionable student instructions grounded in each week's syllabus topics, strategy, and expected deliverable.
+
 ## 1.6.8 (2026-12-17)
 - Fixed `mod_assign` creation in `ai_course_builder::create_section_activity()` by supplying all required Moodle 4.x–5.3 fields (including `requireallteammemberssubmit`, preventing `dml_write_exception` during assignment creation) and fixing `mod_page` content persistence when `add_moduleinfo()` runs with `$mform = null`.
 - Added delegated transaction rollback protection around `add_moduleinfo()` failures so a single failed module never leaves an uncommitted transaction blocking subsequent syllabus activities or corrupting MUC `coursemodinfo` caches.

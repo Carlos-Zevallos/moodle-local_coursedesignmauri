@@ -291,6 +291,32 @@ class template_manager {
     }
 
     /**
+     * Returns true when the current user holds a teacher/editor role in the course
+     * (never true for students or guests) and should see the AI verification modal.
+     *
+     * @param stdClass $course Course record.
+     * @param context_course $context Course context.
+     * @return bool
+     */
+    public static function can_view_ai_verification_notice(stdClass $course, context_course $context): bool {
+        global $USER;
+
+        if (!isloggedin() || isguestuser() || empty($USER->id)) {
+            return false;
+        }
+        if (has_capability('local/coursedesignmauri:apply', $context)
+            || has_capability('moodle/course:update', $context)) {
+            return true;
+        }
+        foreach (self::get_course_teachers($course) as $teacher) {
+            if ((int) $teacher->id === (int) $USER->id) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Checks which optional third-party course formats (onetopic, tiles) are installed.
      *
      * @return array{onetopic: bool, tiles: bool}
@@ -727,34 +753,28 @@ class template_manager {
         }
         $syllabusintro = (string) ($options['syllabusintro'] ?? get_string('defaultsyllabusintro', 'local_coursedesignmauri'));
 
-        $existingnotice = null;
         $existingwelcome = null;
         $existingsyllabus = null;
+        $existingnotice = self::find_existing_ai_notice($course, 0);
+        if ($existingnotice) {
+            // Remove or hide legacy Section 0 notice label so the notice is shown only as a teacher popup.
+            if (class_exists('\core_courseformat\formatactions')) {
+                try {
+                    \core_courseformat\formatactions::cm($course->id)->delete((int) $existingnotice->id);
+                } catch (\Throwable $e) {
+                    set_coursemodule_visible((int) $existingnotice->id, 0);
+                }
+            } else {
+                set_coursemodule_visible((int) $existingnotice->id, 0);
+            }
+        }
         if ($existingaction === 'update') {
-            $existingnotice = self::find_existing_ai_notice($course, 0);
             [$existingwelcome, $existingsyllabus] = self::find_existing_section_items(
                 $course,
                 0,
                 $welcometitle,
                 $syllabustitle
             );
-        }
-
-        $noticetitle = get_string('aiverificationnoticetitle', 'local_coursedesignmauri');
-        $noticehtml = ai_course_builder::build_verification_notice_html();
-        if ($existingnotice) {
-            self::update_welcome_label(
-                $course,
-                (int) $existingnotice->id,
-                (int) $existingnotice->instance,
-                $noticetitle,
-                $noticehtml,
-                FORMAT_HTML,
-                0
-            );
-            $noticecmid = (int) $existingnotice->id;
-        } else {
-            $noticecmid = self::create_welcome_label($course, $noticetitle, $noticehtml, FORMAT_HTML, 0, 0);
         }
 
         [$welcomecmid, , $syllabuscmid] = self::upsert_section_starter_items(
@@ -796,7 +816,8 @@ class template_manager {
             }
         }
 
-        self::reorder_section_top_items($course->id, 0, $welcomecmid, $syllabuscmid, $noticecmid);
+        set_config('ainotice_pending_' . $course->id, (string) time(), 'local_coursedesignmauri');
+        self::reorder_section_top_items($course->id, 0, $welcomecmid, $syllabuscmid, 0);
         rebuild_course_cache($course->id, true);
 
         return [
@@ -1904,5 +1925,43 @@ class template_manager {
         }
 
         return $repaired;
+    }
+
+    /**
+     * Converts any legacy Section 0 AI notice labels from v1.6.7/v1.6.8 into teacher-only popup flags.
+     *
+     * @return void
+     */
+    public static function cleanup_legacy_notice_labels(): void {
+        global $CFG, $DB;
+
+        require_once($CFG->dirroot . '/course/lib.php');
+        try {
+            $like = $DB->sql_like('intro', ':marker');
+            $labels = $DB->get_records_select(
+                'label',
+                $like,
+                ['marker' => '%' . $DB->sql_like_escape(ai_course_builder::AI_NOTICE_MARKER) . '%'],
+                '',
+                'id, course'
+            );
+            foreach ($labels as $lbl) {
+                $cm = get_coursemodule_from_instance('label', (int) $lbl->id, (int) $lbl->course);
+                if ($cm) {
+                    if (class_exists('\core_courseformat\formatactions')) {
+                        try {
+                            \core_courseformat\formatactions::cm((int) $lbl->course)->delete((int) $cm->id);
+                        } catch (\Throwable $e) {
+                            set_coursemodule_visible((int) $cm->id, 0);
+                        }
+                    } else {
+                        set_coursemodule_visible((int) $cm->id, 0);
+                    }
+                    set_config('ainotice_pending_' . (int) $lbl->course, (string) time(), 'local_coursedesignmauri');
+                }
+            }
+        } catch (\Throwable $e) {
+            // Ignore cleanly during upgrade edge cases.
+        }
     }
 }

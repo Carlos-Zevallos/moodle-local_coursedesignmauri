@@ -587,7 +587,8 @@ class ai_course_builder {
 
         $units = self::extract_syllabus_units($cleanlines);
         $weeks = self::extract_syllabus_weeks($cleanlines, $units);
-        $metadata = self::extract_syllabus_metadata($cleanlines, $syllabustext, $coursename);
+        $teachername = self::detect_welcome_teacher_name($course, $syllabustext);
+        $metadata = self::extract_syllabus_metadata($cleanlines, $syllabustext, $coursename, $teachername);
 
         $useweeks = false;
         if (count($weeks) >= 4) {
@@ -631,6 +632,7 @@ class ai_course_builder {
             $activities = self::build_section_activities_plan(
                 $coursename,
                 $secnum,
+                $prefix,
                 $totalitems,
                 $secname,
                 $unitinfo,
@@ -749,9 +751,6 @@ class ai_course_builder {
             return $baseplan;
         }
 
-        if (!empty($decoded['welcome_html'])) {
-            $baseplan['welcome_html'] = (string) $decoded['welcome_html'];
-        }
         if (!empty($decoded['sections']) && is_array($decoded['sections'])) {
             foreach ($decoded['sections'] as $aisec) {
                 $idx = (int) ($aisec['index'] ?? 0) - 1;
@@ -1090,15 +1089,137 @@ class ai_course_builder {
     }
 
     /**
+     * Detects the assigned teacher name from enrolled course teachers, falling back to
+     * syllabus metadata when no teacher is enrolled yet.
+     *
+     * @param stdClass $course Course record.
+     * @param string $fulltext Full syllabus plain text.
+     * @return string
+     */
+    protected static function detect_welcome_teacher_name(stdClass $course, string $fulltext = ''): string {
+        global $USER;
+
+        $teachers = template_manager::get_course_teachers($course);
+        if (!empty($teachers)) {
+            $names = [];
+            foreach ($teachers as $teacher) {
+                $name = trim((string) ($teacher->fullname ?? ''));
+                if ($name !== '') {
+                    $names[] = $name;
+                }
+            }
+            if (!empty($names)) {
+                return implode(', ', $names);
+            }
+        }
+
+        if ($fulltext !== '') {
+            $pat = '/(?:Docente(?:\(s\))?|Profesor(?:a)?|Catedr[aá]tico(?:\(a\))?)\s*[:\-]\s*([^\r\n]+)/iu';
+            if (preg_match($pat, $fulltext, $m)) {
+                $candidate = trim((string) preg_replace(
+                    '/\s+(?:Correo|Email|Condici[oó]n|Categor[ií]a|Dedicaci[oó]n|\d+\.\d+\.).*$/iu',
+                    '',
+                    $m[1]
+                ));
+                if (core_text::strlen($candidate) >= 3) {
+                    return core_text::substr($candidate, 0, 140);
+                }
+            }
+        }
+
+        if (isloggedin() && !isguestuser() && !empty($USER->id) && !is_siteadmin()) {
+            return fullname($USER);
+        }
+
+        return '';
+    }
+
+    /**
+     * Reflows soft PDF line wraps into clean, justified HTML paragraphs.
+     *
+     * @param string $text Raw extracted text.
+     * @return string
+     */
+    protected static function format_justified_paragraphs(string $text): string {
+        $text = str_replace(["\r\n", "\r"], "\n", trim($text));
+        if ($text === '') {
+            return '';
+        }
+
+        $blocks = preg_split("/\n\s*\n+/", $text) ?: [$text];
+        $paragraphs = [];
+        foreach ($blocks as $block) {
+            $lines = array_values(array_filter(array_map('trim', explode("\n", $block)), static function ($l) {
+                return $l !== '';
+            }));
+            if (empty($lines)) {
+                continue;
+            }
+            $joined = '';
+            foreach ($lines as $line) {
+                if ($joined === '') {
+                    $joined = $line;
+                } else if (substr($joined, -1) === '-' && preg_match('/^[a-záéíóúñ]/u', $line)) {
+                    $joined = substr($joined, 0, -1) . $line;
+                } else {
+                    $joined .= ' ' . $line;
+                }
+            }
+            $joined = trim((string) preg_replace('/\s{2,}/', ' ', $joined));
+            $joined = (string) preg_replace('/\bmuestr\s+eo\b/iu', 'muestreo', $joined);
+            $splitpat = '/(?<=\.)\s+(?=(?:El curso comprende|Tiene como prop[oó]sito|La asignatura|El estudiante)\b)/u';
+            $subparas = preg_split($splitpat, $joined) ?: [$joined];
+            foreach ($subparas as $sp) {
+                $sp = trim($sp);
+                if ($sp === '') {
+                    continue;
+                }
+                $paragraphs[] = '<p class="local-cdm-welcome-p" '
+                    . 'style="text-align: justify; margin: 0 0 0.75rem 0; line-height: 1.65;">'
+                    . s($sp)
+                    . '</p>';
+            }
+        }
+
+        return implode('', $paragraphs);
+    }
+
+    /**
+     * Infers a clean academic discipline/context phrase for instructions from the Sumilla and course title.
+     *
+     * @param string $coursename Course full name.
+     * @param string $sumilla Extracted Sumilla text.
+     * @return string
+     */
+    protected static function extract_course_domain_phrase(string $coursename, string $sumilla): string {
+        $haystack = core_text::strtolower($coursename . ' ' . $sumilla);
+        if (strpos($haystack, 'investigaciones jur') !== false || strpos($haystack, 'derecho') !== false) {
+            return 'el ámbito de las investigaciones jurídicas';
+        }
+        if (preg_match('/carrera\s+profesional\s+de\s+([^\.,;\r\n]+)/iu', $sumilla, $m)) {
+            $career = trim($m[1]);
+            if ($career !== '') {
+                return 'la formación profesional en ' . $career;
+            }
+        }
+        return 'el contexto académico de ' . $coursename;
+    }
+
+    /**
      * Extracts General Data, Sumilla, Methodology, Evaluation, and Bibliography from syllabus text.
      *
      * @param string[] $lines Normalized lines.
      * @param string $fulltext Full syllabus plain text.
      * @param string $coursename Course full name.
-     * @return array{welcome_html: string, general_page_html: string, bibliography: string}
+     * @param string $teachername Optional detected teacher name for the welcome footer.
+     * @return array{welcome_html: string, general_page_html: string, bibliography: string, domain_phrase: string}
      */
-    protected static function extract_syllabus_metadata(array $lines, string $fulltext, string $coursename): array {
-        $general = [];
+    protected static function extract_syllabus_metadata(
+        array $lines,
+        string $fulltext,
+        string $coursename,
+        string $teachername = ''
+    ): array {
         $sumilla = '';
         $competencias = '';
         $metodologia = '';
@@ -1108,44 +1229,56 @@ class ai_course_builder {
         $sectiontext = static function (string $startpat, string $endpat) use ($fulltext): string {
             $pat = '/' . $startpat . '\s*[:.]?\s*(.{20,3500}?)(?=' . $endpat . '|$)/isu';
             if (preg_match($pat, $fulltext, $m)) {
-                return trim((string) preg_replace('/\s{2,}/', ' ', $m[1]));
+                return trim((string) preg_replace('/[ \t]{2,}/', ' ', $m[1]));
             }
             return '';
         };
 
-        $generalblock = $sectiontext('I\.\s*DATOS\s+GENERALES', '\n(?:II\.|SUMILLA)\b');
-        $sumilla = $sectiontext('II\.\s*SUMILLA', '\n(?:III\.|COMPETENCIAS)\b');
-        $competencias = $sectiontext('III\.\s*COMPETENCIAS', '\n(?:IV\.|PLANEACI[OÓ]N)\b');
-        $metodologia = $sectiontext('V\.\s*METODOLOG[IÍ]A(?:\s+DE\s+LA\s+FORMACI[OÓ]N)?', '\nVI\.\s');
-        $evalendpat = '\n(?:VIII\.|COMPETENCIAS\s+DOCENTES|XI\.)\b';
-        $evaluacion = $sectiontext('VI+\s*\.\s*(?:MATRIZ\s+DE\s+VALORACI[OÓ]N|EVALUACI[OÓ]N)', $evalendpat);
-        $bibliografia = $sectiontext('XI\.\s*BIBLIOGRAF[IÍ]A', '\n(?:XII\.|ANEXOS)\b');
+        $sumilla = $sectiontext('II\.\s*SUMILLA', '\s+(?:III+\s*\.|3\s*\.|COMPETENCIAS)\b');
+        $sumilla = (string) preg_replace('/\s*(?:III+\s*\.?\s*COMPETENCIAS|3\.1\.\s*Competencias).*$/isu', '', $sumilla);
+        $sumilla = trim($sumilla);
 
-        $welcome = '<p><strong>' . s($coursename) . '</strong></p>';
-        if ($sumilla !== '') {
-            $welcome .= '<p>' . nl2br(s(core_text::substr($sumilla, 0, 1200))) . '</p>';
+        $competencias = $sectiontext('III\.\s*COMPETENCIAS', '\s+(?:IV\.|PLANEACI[OÓ]N)\b');
+        $metodologia = $sectiontext('V\.\s*METODOLOG[IÍ]A(?:\s+DE\s+LA\s+FORMACI[OÓ]N)?', '\s+VI\.\s');
+        $evalendpat = '\s+(?:VIII\.|COMPETENCIAS\s+DOCENTES|XI\.)\b';
+        $evaluacion = $sectiontext('VI+\s*\.\s*(?:MATRIZ\s+DE\s+VALORACI[OÓ]N|EVALUACI[OÓ]N)', $evalendpat);
+        $bibliografia = $sectiontext('XI\.\s*BIBLIOGRAF[IÍ]A', '\s+(?:XII\.|ANEXOS)\b');
+
+        $domainphrase = self::extract_course_domain_phrase($coursename, $sumilla);
+
+        $welcome = '<p class="font-weight-bold fw-bold mb-2">' . s($coursename) . '</p>';
+        $sumillahtml = self::format_justified_paragraphs(core_text::substr($sumilla, 0, 2200));
+        if ($sumillahtml !== '') {
+            $welcome .= '<div class="local-cdm-welcome-sumilla" style="text-align: justify;">'
+                . $sumillahtml
+                . '</div>';
         } else {
-            $welcome .= '<p>' . get_string('defaultwelcomebody', 'local_coursedesignmauri') . '</p>';
-        }
-        if ($generalblock !== '') {
-            $welcome .= '<p class="small text-muted mb-1">'
-                . nl2br(s(core_text::substr($generalblock, 0, 600)))
+            $welcome .= '<p class="local-cdm-welcome-p" style="text-align: justify; line-height: 1.65;">'
+                . get_string('defaultwelcomebody', 'local_coursedesignmauri')
                 . '</p>';
         }
-        $welcome .= '<p class="mb-0"><em>' . get_string('defaultwelcomehint', 'local_coursedesignmauri') . '</em></p>';
+        if ($teachername !== '') {
+            $welcome .= '<div class="local-cdm-welcome-footer" '
+                . 'style="margin-top: 1rem; padding-top: 0.65rem; border-top: 1px solid rgba(0, 0, 0, 0.14); '
+                . 'text-align: right; font-weight: 600;">'
+                . s(get_string('welcometeacherfooter', 'local_coursedesignmauri', $teachername))
+                . '</div>';
+        }
 
         $generalhtml = '<h3>' . s($coursename) . '</h3>';
         if ($competencias !== '') {
-            $generalhtml .= '<h4>Competencias</h4><p>' . nl2br(s($competencias)) . '</p>';
+            $generalhtml .= '<h4>Competencias</h4><p style="text-align: justify;">' . nl2br(s($competencias)) . '</p>';
         }
         if ($metodologia !== '') {
-            $generalhtml .= '<h4>Metodología didáctica</h4><p>' . nl2br(s($metodologia)) . '</p>';
+            $generalhtml .= '<h4>Metodología didáctica</h4><p style="text-align: justify;">' . nl2br(s($metodologia)) . '</p>';
         }
         if ($evaluacion !== '') {
-            $generalhtml .= '<h4>Sistema de evaluación y valoración</h4><p>' . nl2br(s($evaluacion)) . '</p>';
+            $generalhtml .= '<h4>Sistema de evaluación y valoración</h4><p style="text-align: justify;">'
+                . nl2br(s($evaluacion)) . '</p>';
         }
         if ($bibliografia !== '') {
-            $generalhtml .= '<h4>Bibliografía general</h4><p>' . nl2br(s($bibliografia)) . '</p>';
+            $generalhtml .= '<h4>Bibliografía general</h4><p style="text-align: justify;">'
+                . nl2br(s($bibliografia)) . '</p>';
         }
         if ($generalhtml === '<h3>' . s($coursename) . '</h3>') {
             $generalhtml .= '<p>' . get_string('defaultsyllabusintro', 'local_coursedesignmauri') . '</p>';
@@ -1155,6 +1288,7 @@ class ai_course_builder {
             'welcome_html' => $welcome,
             'general_page_html' => $generalhtml,
             'bibliography' => $bibliografia,
+            'domain_phrase' => $domainphrase,
         ];
     }
 
@@ -1239,10 +1373,87 @@ class ai_course_builder {
     }
 
     /**
+     * Derives a concise, descriptive topic title (without week/unit prefixes or noisy codes).
+     *
+     * @param string $secname Section title.
+     * @param string[] $cleanbullets Cleaned syllabus topic lines.
+     * @return string
+     */
+    protected static function build_concise_activity_topic(string $secname, array $cleanbullets): string {
+        $stripper = static function (string $text): string {
+            $s = trim($text);
+            $s = (string) preg_replace('/^(?:Semana|Week|Unidad|Unit|Sesi[oó]n)\s*\d+\s*[:.\-\s]*/iu', '', $s);
+            $s = (string) preg_replace('/^\d+\s*[°º]\s*(?:\(\s*\d+\s*\))?\s*[:.\-\s]*/iu', '', $s);
+            $s = (string) preg_replace('/\b\d+\s*(?:HT|HP|H\.?)\b/iu', '', $s);
+            $s = (string) preg_replace('/\bmuestr\s+eo\b/iu', 'muestreo', $s);
+            return trim((string) preg_replace('/\s{2,}/', ' ', $s), " .:-");
+        };
+
+        $candidates = [$stripper($secname)];
+        foreach ($cleanbullets as $b) {
+            $cleanb = $stripper($b);
+            if ($cleanb === '' || core_text::strlen($cleanb) < 8) {
+                continue;
+            }
+            $skippat = '/^(?:Presentaci[oó]n\s+del\s+S[IÍ]LABO|Exposici[oó]n\s+dialogada|'
+                . 'PRODUCTOS|BIBLIOGRAF|RECURSOS)\b/iu';
+            if (preg_match($skippat, $cleanb)) {
+                continue;
+            }
+            $candidates[] = $cleanb;
+        }
+
+        foreach ($candidates as $cand) {
+            if ($cand !== '' && !preg_match('/^Presentaci[oó]n\s+del\s+S[IÍ]LABO/iu', $cand)) {
+                $first = trim((string) preg_split('/\s*[;:]\s*/', $cand)[0]);
+                return core_text::substr($first !== '' ? $first : $cand, 0, 95);
+            }
+        }
+
+        return core_text::substr($candidates[0] !== '' ? $candidates[0] : $secname, 0, 95);
+    }
+
+    /**
+     * Joins up to 3 concrete syllabus concepts into a natural Spanish clause.
+     *
+     * @param string[] $cleanbullets Cleaned syllabus lines.
+     * @param string $fallback Fallback topic phrase.
+     * @return string
+     */
+    protected static function build_concepts_clause(array $cleanbullets, string $fallback): string {
+        $items = [];
+        foreach ($cleanbullets as $b) {
+            $t = trim((string) preg_replace('/\b\d+\s*(?:HT|HP|H\.?)\b/iu', '', $b));
+            $t = (string) preg_replace('/\bmuestr\s+eo\b/iu', 'muestreo', $t);
+            $t = trim((string) preg_replace('/\s{2,}/', ' ', $t), " .:-");
+            if (core_text::strlen($t) < 6) {
+                continue;
+            }
+            if (preg_match('/^(?:Exposici[oó]n\s+dialogada|Taller\s+pr[aá]ctico|PRODUCTOS|BIBLIOGRAF|RECURSOS)\b/iu', $t)) {
+                continue;
+            }
+            $items[] = core_text::substr($t, 0, 110);
+            if (count($items) >= 3) {
+                break;
+            }
+        }
+
+        if (empty($items)) {
+            return $fallback;
+        }
+        if (count($items) === 1) {
+            return $items[0];
+        }
+        $last = array_pop($items);
+        return implode(', ', $items) . ' y ' . $last;
+    }
+
+    /**
      * Builds complete activities & resources plan (PPTX, Study Guide, Forum, Assignment) per section.
      *
      * @param string $coursename Course full name.
      * @param int $secnum Section number.
+     * @param string $sectionlabel Localized short section label (e.g. "Semana 5").
      * @param int $totalitems Total sections count.
      * @param string $secname Section title.
      * @param string $unit Parent unit title.
@@ -1259,6 +1470,7 @@ class ai_course_builder {
     protected static function build_section_activities_plan(
         string $coursename,
         int $secnum,
+        string $sectionlabel,
         int $totalitems,
         string $secname,
         string $unit,
@@ -1272,6 +1484,7 @@ class ai_course_builder {
         bool $isunitend
     ): array {
         $activities = [];
+        $domainphrase = (string) ($metadata['domain_phrase'] ?? ('el contexto de ' . $coursename));
 
         // 1. Downloadable PowerPoint presentation (.pptx) with structured slides.
         $cleanbullets = array_values(array_filter(array_map('trim', $topics), static function ($l) {
@@ -1280,6 +1493,9 @@ class ai_course_builder {
         if (empty($cleanbullets)) {
             $cleanbullets = [$secname];
         }
+        $concisetopic = self::build_concise_activity_topic($secname, $cleanbullets);
+        $conceptsclause = self::build_concepts_clause($cleanbullets, $concisetopic);
+
         $slides = [
             [
                 'type' => 'cover',
@@ -1337,7 +1553,7 @@ class ai_course_builder {
             'content' => self::build_study_guide_html($secname, $unit, $strategy, $cleanbullets, $product, $biblio),
         ];
 
-        // 3. Forum activity when syllabus mentions forum/discussion/dialog or at unit start.
+        // 3. Topic-specific Forum activity with welcome context and structured participation instructions.
         $joined = core_text::strtolower($strategy . ' ' . $resourcesnote . ' ' . implode(' ', $cleanbullets));
         $wantsforum = $isunitstart
             || strpos($joined, 'foro') !== false
@@ -1345,12 +1561,31 @@ class ai_course_builder {
             || strpos($joined, 'dialogada') !== false
             || strpos($joined, 'responsabilidad social') !== false;
         if ($wantsforum) {
-            $topicfocus = $cleanbullets[0] ?? $secname;
-            $forumtitle = get_string('aiforumtitle', 'local_coursedesignmauri', $secname);
-            $forumintro = '<p>' . s(get_string('aiforumintro', 'local_coursedesignmauri', $topicfocus)) . '</p>';
-            if ($unit !== '') {
-                $forumintro .= '<p><strong>' . s($unit) . '</strong></p>';
-            }
+            $iscaseforum = (strpos($joined, 'caso') !== false
+                || strpos($joined, 'muestr') !== false
+                || strpos($joined, 'análisis') !== false
+                || strpos($joined, 'analisis') !== false
+                || strpos($joined, 'hipótesis') !== false
+                || strpos($joined, 'hipotesis') !== false);
+            $forumtitle = $iscaseforum
+                ? 'Foro de análisis de casos: ' . $concisetopic
+                : 'Foro de debate: ' . $concisetopic;
+
+            $unitclause = $unit !== '' ? ' de la ' . $unit : '';
+            $forumintro = '<p style="text-align: justify;">'
+                . 'Bienvenidos al foro de debate correspondiente a <strong>' . s($sectionlabel) . '</strong>: '
+                . s($concisetopic) . '. Este espacio está destinado al análisis reflexivo y a la evaluación crítica '
+                . 'sobre <strong>' . s($conceptsclause) . '</strong> en ' . s($domainphrase) . '.'
+                . '</p>'
+                . '<p class="mb-1"><strong>Instrucciones de participación:</strong></p>'
+                . '<ul>'
+                . '<li>Participe activamente en los hilos de discusión abiertos para ' . s($sectionlabel) . '.</li>'
+                . '<li>Fundamente sus aportes integrando los conceptos revisados sobre '
+                . s($conceptsclause) . s($unitclause) . '.</li>'
+                . '<li>Comente de manera constructiva y respetuosa las intervenciones de al menos uno '
+                . 'de sus compañeros para enriquecer el análisis.</li>'
+                . '</ul>';
+
             $activities[] = [
                 'type' => 'forum',
                 'name' => core_text::substr($forumtitle, 0, 240),
@@ -1359,7 +1594,7 @@ class ai_course_builder {
             ];
         }
 
-        // 4. Assignment / Practice / Evaluation activity when syllabus indicates practice, workshop, case, or exam.
+        // 4. Topic-specific Assignment / Practical Workshop activity tailored to the week's concepts & deliverable.
         $wantstask = $isunitend
             || $product !== ''
             || strpos($joined, 'taller') !== false
@@ -1372,15 +1607,43 @@ class ai_course_builder {
             || strpos($joined, 'informe') !== false
             || strpos($joined, 'investigaci') !== false;
         if ($wantstask) {
-            $tasklabel = $product !== '' ? $product : $secname;
-            $tasktitle = get_string('aiassigntitle', 'local_coursedesignmauri', core_text::substr($tasklabel, 0, 180));
-            $taskintro = '<p>' . s(get_string('aiassignintro', 'local_coursedesignmauri', $secname)) . '</p>';
+            if ($isunitend && $product !== '') {
+                $cleanprod = core_text::substr(trim($product), 0, 95);
+                $tasktitle = 'Taller práctico: ' . ($concisetopic !== '' ? $concisetopic : $cleanprod);
+                $taskgoal = 'elaborar la evidencia solicitada (' . $cleanprod . ')';
+            } else if (strpos($joined, 'examen') !== false || strpos($joined, 'evaluaci') !== false) {
+                $tasktitle = 'Evaluación práctica: ' . $concisetopic;
+                $taskgoal = 'resolver los ejercicios y casos aplicados de la sesión';
+            } else {
+                $tasktitle = 'Taller práctico: ' . $concisetopic;
+                $taskgoal = 'procesar, analizar e interpretar resultados prácticos según la guía de estudio';
+            }
+
+            $taskintro = '<p style="text-align: justify;">'
+                . 'En esta actividad práctica correspondiente a <strong>' . s($sectionlabel) . '</strong> aplicarás '
+                . 'los conocimientos teóricos aprendidos sobre <strong>' . s($conceptsclause) . '</strong> para '
+                . s($taskgoal) . ', orientados a ' . s($domainphrase) . '.'
+                . '</p>';
+
+            $bullets = [];
             if ($strategy !== '') {
-                $taskintro .= '<p><strong>Actividad del sílabo:</strong> ' . s($strategy) . '</p>';
+                $bullets[] = 'Desarrolle la actividad siguiendo la estrategia planteada en el sílabo: ' . s($strategy) . '.';
+            } else {
+                $bullets[] = 'Desarrolle los procedimientos solicitados utilizando los materiales y la guía de '
+                    . s($sectionlabel) . '.';
             }
             if ($product !== '') {
-                $taskintro .= '<p><strong>Producto / Evidencia requerida:</strong> ' . s($product) . '</p>';
+                $bullets[] = 'Entregable esperado de la unidad: <strong>' . s($product) . '</strong>.';
+            } else {
+                $bullets[] = 'Adjunte su documento o archivo desarrollado con conclusiones claras y ordenadas '
+                    . 'antes de la fecha de cierre.';
             }
+            $taskintro .= '<p class="mb-1"><strong>Indicaciones de desarrollo y entrega:</strong></p><ul>';
+            foreach ($bullets as $b) {
+                $taskintro .= '<li>' . $b . '</li>';
+            }
+            $taskintro .= '</ul>';
+
             $activities[] = [
                 'type' => 'assign',
                 'name' => core_text::substr($tasktitle, 0, 240),

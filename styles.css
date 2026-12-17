@@ -138,3 +138,69 @@
 .local-cdm-ai-btn {
     font-weight: 600;
 }
+
+.local-cdm-welcome-sumilla,
+.local-cdm-welcome-p {
+    text-align: justify;
+    line-height: 1.65;
+}
+
+.local-cdm-welcome-footer {
+    margin-top: 1rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid rgba(0, 0, 0, 0.14);
+    text-align: right;
+    font-weight: 600;
+}
+
+.local-cdm-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1060;
+    background: rgba(15, 23, 42, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+}
+
+.local-cdm-modal-dialog {
+    width: 100%;
+    max-width: 500px;
+    background: #ffffff;
+    border-radius: 0.65rem;
+    border-top: 4px solid #f0ad4e;
+    overflow: hidden;
+}
+
+.local-cdm-modal-header {
+    padding: 0.9rem 1.25rem;
+    border-bottom: 1px solid #e9ecef;
+    background: #fffaf0;
+}
+
+.local-cdm-modal-close {
+    border: 0;
+    background: transparent;
+    color: #495057;
+    font-size: 1.5rem;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 0.25rem;
+}
+
+.local-cdm-modal-close:hover {
+    color: #212529;
+}
+
+.local-cdm-modal-body {
+    padding: 1.25rem;
+    font-size: 1rem;
+    color: #212529;
+}
+
+.local-cdm-modal-footer {
+    padding: 0.75rem 1.25rem;
+    border-top: 1px solid #e9ecef;
+    background: #f8f9fa;
+}

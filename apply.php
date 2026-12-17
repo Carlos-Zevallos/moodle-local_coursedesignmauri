@@ -51,9 +51,9 @@ if ($yachaidone === 1) {
     ]);
     redirect(
         $courseurl,
-        $aimsg . ' ' . get_string('aiverificationnotice', 'local_coursedesignmauri'),
+        $aimsg,
         null,
-        \core\output\notification::NOTIFY_WARNING
+        \core\output\notification::NOTIFY_SUCCESS
     );
 }
 
@@ -207,9 +207,9 @@ if ($data = $mform->get_data()) {
         ]);
         redirect(
             $courseurl,
-            $aimsg . ' ' . get_string('aiverificationnotice', 'local_coursedesignmauri'),
+            $aimsg,
             null,
-            \core\output\notification::NOTIFY_WARNING
+            \core\output\notification::NOTIFY_SUCCESS
         );
     }
 

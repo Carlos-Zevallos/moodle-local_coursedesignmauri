@@ -35,5 +35,9 @@ function xmldb_local_coursedesignmauri_upgrade(int $oldversion): bool {
         \local_coursedesignmauri\template_manager::repair_all_courses_integrity();
         upgrade_plugin_savepoint(true, 2026121705, 'local', 'coursedesignmauri');
     }
+    if ($oldversion < 2026121706) {
+        \local_coursedesignmauri\template_manager::cleanup_legacy_notice_labels();
+        upgrade_plugin_savepoint(true, 2026121706, 'local', 'coursedesignmauri');
+    }
     return true;
 }
