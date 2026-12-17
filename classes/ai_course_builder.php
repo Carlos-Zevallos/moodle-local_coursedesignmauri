@@ -1570,4 +1570,16 @@ class ai_course_builder {
             @unlink($tmppath);
         }
     }
+
+    /**
+     * Builds the mandatory teacher verification banner HTML displayed at the top of the course.
+     *
+     * @return string
+     */
+    public static function build_verification_notice_html(): string {
+        $text = s(get_string('aiverificationnotice', 'local_coursedesignmauri'));
+        return '<div class="' . self::AI_NOTICE_MARKER . ' alert alert-warning p-3 mb-2" role="alert">'
+            . '<strong>' . $text . '</strong>'
+            . '</div>';
+    }
 }

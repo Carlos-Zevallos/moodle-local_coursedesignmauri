@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.6.7 (2026-12-17)
+- Restored `ai_course_builder::build_verification_notice_html()` and added cross-file static method call verification across all plugin classes.
+
 ## 1.6.6 (2026-12-17)
 - Upgraded PDF syllabus extraction (`ToUnicode` CMap + hex/TJ decoding + baseline Y-coordinate line reconstruction, up to 120,000 chars) so 17-week / multi-unit university syllabi parse completely without cutting off sections.
 - Added pure-PHP PowerPoint `.pptx` generator (`pptx_generator`) creating downloadable slide decks (`Presentación PPT`) for every week/unit.
