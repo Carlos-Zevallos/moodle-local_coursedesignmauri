@@ -31,5 +31,9 @@ defined('MOODLE_INTERNAL') || die();
  * @return bool
  */
 function xmldb_local_coursedesignmauri_upgrade(int $oldversion): bool {
+    if ($oldversion < 2026121705) {
+        \local_coursedesignmauri\template_manager::repair_all_courses_integrity();
+        upgrade_plugin_savepoint(true, 2026121705, 'local', 'coursedesignmauri');
+    }
     return true;
 }

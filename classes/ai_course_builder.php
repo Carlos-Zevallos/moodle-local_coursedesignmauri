@@ -1402,7 +1402,7 @@ class ai_course_builder {
      * @return int|null Created course module ID, or null if unavailable.
      */
     public static function create_section_activity(stdClass $course, int $sectionnum, array $act, array $modules): ?int {
-        global $CFG, $USER;
+        global $DB;
 
         $type = $act['type'];
         if ($type === 'pptx') {
@@ -1433,8 +1433,11 @@ class ai_course_builder {
         $moduleinfo->completion = 0;
 
         if ($type === 'page') {
+            $pagehtml = !empty($act['content']) ? $act['content'] : $moduleinfo->introeditor['text'];
+            $moduleinfo->content = $pagehtml;
+            $moduleinfo->contentformat = FORMAT_HTML;
             $moduleinfo->page = [
-                'text' => !empty($act['content']) ? $act['content'] : $moduleinfo->introeditor['text'],
+                'text' => $pagehtml,
                 'format' => FORMAT_HTML,
                 'itemid' => 0,
             ];
@@ -1444,7 +1447,13 @@ class ai_course_builder {
         } else if ($type === 'forum') {
             $moduleinfo->type = 'general';
             $moduleinfo->assessed = 0;
+            $moduleinfo->assesstimestart = 0;
+            $moduleinfo->assesstimefinish = 0;
             $moduleinfo->scale = 100;
+            $moduleinfo->grade_forum = 0;
+            $moduleinfo->grade_forum_notify = 0;
+            $moduleinfo->duedate = 0;
+            $moduleinfo->cutoffdate = 0;
             $moduleinfo->forcesubscribe = 0;
             $moduleinfo->trackingtype = 1;
             $moduleinfo->maxbytes = $course->maxbytes ?? 0;
@@ -1454,34 +1463,52 @@ class ai_course_builder {
             $moduleinfo->warnafter = 0;
             $moduleinfo->displaywordcount = 0;
             $moduleinfo->lockdiscussionafter = 0;
+            $moduleinfo->rsstype = 0;
+            $moduleinfo->rssarticles = 0;
         } else if ($type === 'assign') {
             $moduleinfo->alwaysshowdescription = 1;
             $moduleinfo->submissiondrafts = 0;
             $moduleinfo->requiresubmissionstatement = 0;
             $moduleinfo->sendnotifications = 0;
             $moduleinfo->sendlatenotifications = 0;
+            $moduleinfo->sendstudentnotifications = 1;
             $moduleinfo->duedate = 0;
             $moduleinfo->allowsubmissionsfromdate = 0;
             $moduleinfo->cutoffdate = 0;
             $moduleinfo->gradingduedate = 0;
+            $moduleinfo->timelimit = 0;
             $moduleinfo->grade = 20;
+            $moduleinfo->completionsubmit = 0;
             $moduleinfo->teamsubmission = 0;
+            $moduleinfo->requireallteammemberssubmit = 0;
+            $moduleinfo->teamsubmissiongroupingid = 0;
             $moduleinfo->blindmarking = 0;
-            $moduleinfo->attemptreopenmethod = 'none';
+            $moduleinfo->hidegrader = 0;
+            $moduleinfo->preventsubmissionnotingroup = 0;
+            $moduleinfo->attemptreopenmethod = 'untilpass';
             $moduleinfo->maxattempts = -1;
             $moduleinfo->markingworkflow = 0;
             $moduleinfo->markingallocation = 0;
+            $moduleinfo->markinganonymous = 0;
+            $moduleinfo->submissionattachments = 0;
+            $moduleinfo->gradepenalty = 0;
             $moduleinfo->assignsubmission_onlinetext_enabled = 1;
             $moduleinfo->assignsubmission_file_enabled = 1;
             $moduleinfo->assignsubmission_file_maxfiles = 2;
             $moduleinfo->assignsubmission_file_maxsizebytes = $course->maxbytes ?? 0;
+            $moduleinfo->assignsubmission_file_filetypes = '';
             $moduleinfo->assignfeedback_comments_enabled = 1;
         }
 
+        $wasintx = $DB->is_transaction_started();
         try {
             $created = add_moduleinfo($moduleinfo, $course);
             return (int) $created->coursemodule;
         } catch (\Throwable $e) {
+            debugging('local_coursedesignmauri: add_moduleinfo failed for ' . $type . ': ' . $e->getMessage(), DEBUG_DEVELOPER);
+            if (!$wasintx && $DB->is_transaction_started()) {
+                $DB->force_transaction_rollback();
+            }
             if ($type !== 'page' && !empty($modules['page'])) {
                 $act['type'] = 'page';
                 $act['content'] = $act['intro'];
@@ -1506,7 +1533,7 @@ class ai_course_builder {
         array $act,
         array $modules
     ): ?int {
-        global $USER;
+        global $DB, $USER;
 
         if (empty($modules['resource']) || empty($USER->id)) {
             return null;
@@ -1521,6 +1548,7 @@ class ai_course_builder {
             return null;
         }
 
+        $wasintx = $DB->is_transaction_started();
         try {
             $draftitemid = file_get_unused_draft_itemid();
             $usercontext = context_user::instance($USER->id);
@@ -1565,6 +1593,10 @@ class ai_course_builder {
             $created = add_moduleinfo($moduleinfo, $course);
             return (int) $created->coursemodule;
         } catch (\Throwable $e) {
+            debugging('local_coursedesignmauri: pptx resource failed: ' . $e->getMessage(), DEBUG_DEVELOPER);
+            if (!$wasintx && $DB->is_transaction_started()) {
+                $DB->force_transaction_rollback();
+            }
             return null;
         } finally {
             @unlink($tmppath);

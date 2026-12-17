@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.8 (2026-12-17)
+- Fixed `mod_assign` creation in `ai_course_builder::create_section_activity()` by supplying all required Moodle 4.x–5.3 fields (including `requireallteammemberssubmit`, preventing `dml_write_exception` during assignment creation) and fixing `mod_page` content persistence when `add_moduleinfo()` runs with `$mform = null`.
+- Added delegated transaction rollback protection around `add_moduleinfo()` failures so a single failed module never leaves an uncommitted transaction blocking subsequent syllabus activities or corrupting MUC `coursemodinfo` caches.
+- Added `template_manager::repair_course_integrity()` (and `db/upgrade.php` automatic course sequence/modinfo cache repair) to prune orphaned `course_sections.sequence` references, ensure module contexts exist, and purge stale `core/coursemodinfo` MUC entries causing `invalidcoursemodule` (`dml_missing_record_exception`).
+- Prevented duplicate module creation and backfilled blank `mod_page` study guide contents when re-running AI course generation with `existingaction = update`.
+
 ## 1.6.7 (2026-12-17)
 - Restored `ai_course_builder::build_verification_notice_html()` and added cross-file static method call verification across all plugin classes.
 

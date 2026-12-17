@@ -40,6 +40,9 @@ require_login($course);
 $context = context_course::instance($course->id);
 require_capability('local/coursedesignmauri:apply', $context);
 
+template_manager::repair_course_integrity((int) $course->id);
+$course = get_course($course->id);
+
 $courseurl = new moodle_url('/course/view.php', ['id' => $course->id]);
 if ($yachaidone === 1) {
     $aimsg = get_string('aicoursecreatedsuccess', 'local_coursedesignmauri', (object) [

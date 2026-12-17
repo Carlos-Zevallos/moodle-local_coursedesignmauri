@@ -445,6 +445,9 @@ class template_manager {
             \core_php_time_limit::raise(180);
         }
 
+        self::repair_course_integrity((int) $course->id);
+        $course = get_course($course->id);
+
         $structuretype = (string) ($options['structuretype'] ?? self::STRUCTURE_WEEKS);
         $allowedtypes = [self::STRUCTURE_WEEKS, self::STRUCTURE_UNITS, self::STRUCTURE_TABS, self::STRUCTURE_TILES];
         if (!in_array($structuretype, $allowedtypes, true)) {
@@ -611,6 +614,9 @@ class template_manager {
             throw new moodle_exception('errorsyllabusrequired', 'local_coursedesignmauri');
         }
 
+        self::repair_course_integrity((int) $course->id);
+        $course = get_course($course->id);
+
         $extracted = ai_course_builder::extract_syllabus_text_from_draft($syllabusdraftitemid);
         $preferred = (string) ($options['structuretype'] ?? self::STRUCTURE_WEEKS);
         $plan = ($engine === 'yachai')
@@ -637,9 +643,24 @@ class template_manager {
             $sectionsbynum[(int) $sec->section] = $sec;
         }
 
+        $existingaction = ($options['existingaction'] ?? 'update') === 'append' ? 'append' : 'update';
         $modules = $DB->get_records_menu('modules', [], '', 'name, id');
         $createdactivities = 0;
         $jobs = [];
+        $existingbysec = [];
+        if ($existingaction === 'update') {
+            $premodinfo = get_fast_modinfo($course);
+            foreach ($premodinfo->sections as $snum => $cmids) {
+                foreach ($cmids as $ecmid) {
+                    if (!isset($premodinfo->cms[$ecmid]) || $premodinfo->cms[$ecmid]->deletioninprogress) {
+                        continue;
+                    }
+                    $ecm = $premodinfo->cms[$ecmid];
+                    $key = $ecm->modname . '|' . core_text::strtolower(trim((string) $ecm->name));
+                    $existingbysec[(int) $snum][$key] = $ecm;
+                }
+            }
+        }
 
         foreach (array_values($plan['sections']) as $idx => $secplan) {
             $secnum = $idx + 1;
@@ -653,6 +674,24 @@ class template_manager {
             ]);
 
             foreach ((array) ($secplan['activities'] ?? []) as $act) {
+                $targetmod = ($act['type'] === 'pptx') ? 'resource' : $act['type'];
+                $actkey = $targetmod . '|' . core_text::strtolower(trim((string) $act['name']));
+                if ($existingaction === 'update' && isset($existingbysec[$secnum][$actkey])) {
+                    $existingcm = $existingbysec[$secnum][$actkey];
+                    if ($existingcm->modname === 'page' && !empty($act['content'])) {
+                        $pagerec = $DB->get_record('page', ['id' => (int) $existingcm->instance], 'id, content');
+                        if ($pagerec && trim(strip_tags((string) $pagerec->content)) === '') {
+                            $DB->update_record('page', (object) [
+                                'id' => $pagerec->id,
+                                'content' => $act['content'],
+                                'contentformat' => FORMAT_HTML,
+                                'timemodified' => time(),
+                            ]);
+                            course_modinfo::purge_course_module_cache($course->id, (int) $existingcm->id);
+                        }
+                    }
+                    continue;
+                }
                 $cmid = ai_course_builder::create_section_activity($course, $secnum, $act, $modules);
                 if ($cmid) {
                     $createdactivities++;
@@ -687,7 +726,6 @@ class template_manager {
             $syllabustitle = get_string('defaultsyllabustitle', 'local_coursedesignmauri');
         }
         $syllabusintro = (string) ($options['syllabusintro'] ?? get_string('defaultsyllabusintro', 'local_coursedesignmauri'));
-        $existingaction = ($options['existingaction'] ?? 'update') === 'append' ? 'append' : 'update';
 
         $existingnotice = null;
         $existingwelcome = null;
@@ -1742,5 +1780,129 @@ class template_manager {
         $neworder = array_merge($top, $others);
 
         $DB->set_field('course_sections', 'sequence', implode(',', $neworder), ['id' => $section->id]);
+    }
+
+    /**
+     * Repairs orphaned course module IDs in section sequences, missing module contexts,
+     * and stale core/coursemodinfo MUC cache entries before calling get_fast_modinfo().
+     *
+     * @param int $courseid Course ID.
+     * @param bool $forcecachepurge Always clear MUC coursemodinfo for this course.
+     * @return bool True if any sequence or cache repair was performed.
+     */
+    public static function repair_course_integrity(int $courseid, bool $forcecachepurge = false): bool {
+        global $CFG, $DB;
+
+        if ($courseid <= 0) {
+            return false;
+        }
+        require_once($CFG->libdir . '/modinfolib.php');
+
+        $course = $DB->get_record('course', ['id' => $courseid], 'id, cacherev');
+        if (!$course) {
+            return false;
+        }
+
+        $cmids = $DB->get_fieldset_select('course_modules', 'id', 'course = ?', [$courseid]);
+        $validmap = [];
+        foreach ($cmids as $cmid) {
+            $validmap[(int) $cmid] = true;
+        }
+
+        $sections = $DB->get_records('course_sections', ['course' => $courseid], 'section ASC', 'id, sequence');
+        $changed = false;
+        foreach ($sections as $sec) {
+            $rawseq = trim((string) $sec->sequence);
+            if ($rawseq === '') {
+                continue;
+            }
+            $ids = array_values(array_filter(array_map('intval', explode(',', $rawseq))));
+            $cleanids = [];
+            foreach ($ids as $id) {
+                if (isset($validmap[$id])) {
+                    $cleanids[] = $id;
+                }
+            }
+            $cleanseq = implode(',', $cleanids);
+            if ($cleanseq !== $rawseq) {
+                $DB->set_field('course_sections', 'sequence', $cleanseq, ['id' => $sec->id]);
+                $changed = true;
+            }
+        }
+
+        // Ensure every existing course_module in this course has its module context created.
+        foreach (array_keys($validmap) as $cmid) {
+            if (!context_module::instance($cmid, IGNORE_MISSING)) {
+                try {
+                    context_module::instance($cmid);
+                    $changed = true;
+                } catch (\Throwable $e) {
+                    $changed = true;
+                }
+            }
+        }
+
+        // Inspect MUC coursemodinfo cache for stale/orphaned entries (e.g. from rolled-back modules).
+        $cachestale = $forcecachepurge;
+        if (class_exists('\cache')) {
+            try {
+                $cache = \cache::make('core', 'coursemodinfo');
+                $cached = $cache->get_versioned($courseid, (int) $course->cacherev);
+                if (is_object($cached) && !empty($cached->modinfo) && is_array($cached->modinfo)) {
+                    foreach ($cached->modinfo as $mod) {
+                        $modcm = isset($mod->cm) ? (int) $mod->cm : 0;
+                        if ($modcm > 0 && !isset($validmap[$modcm])) {
+                            $cachestale = true;
+                            break;
+                        }
+                    }
+                }
+                if ($changed || $cachestale) {
+                    $cache->delete($courseid);
+                }
+            } catch (\Throwable $e) {
+                $cachestale = true;
+            }
+        }
+
+        if ($changed || $cachestale) {
+            rebuild_course_cache($courseid, true);
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Repairs orphaned section sequences and stale modinfo caches across courses (for plugin upgrade).
+     *
+     * @param int $maxcourses Maximum course count threshold for full sequence scan.
+     * @return int Number of repaired courses.
+     */
+    public static function repair_all_courses_integrity(int $maxcourses = 200): int {
+        global $CFG, $DB;
+
+        require_once($CFG->libdir . '/modinfolib.php');
+        $repaired = 0;
+
+        if ($DB->count_records('course') <= $maxcourses) {
+            $courseids = $DB->get_fieldset_select('course', 'id', 'id > 0');
+            foreach ($courseids as $cid) {
+                if (self::repair_course_integrity((int) $cid, true)) {
+                    $repaired++;
+                }
+            }
+        } else {
+            if (class_exists('\cache')) {
+                try {
+                    \cache::make('core', 'coursemodinfo')->purge();
+                } catch (\Throwable $e) {
+                    // Best-effort cache clear.
+                }
+            }
+            rebuild_course_cache(0, true);
+        }
+
+        return $repaired;
     }
 }
