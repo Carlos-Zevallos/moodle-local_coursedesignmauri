@@ -80,20 +80,27 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
 
             const boxes = row.querySelectorAll('.local-cdm-logo-box');
             for (let j = 0; j < boxes.length; j++) {
-                boxes[j].style.width = '160px';
+                const isRight = boxes[j].classList.contains('local-cdm-logo-right')
+                    || boxes[j].getAttribute('data-slot') === 'school';
+                boxes[j].style.boxSizing = 'border-box';
+                boxes[j].style.width = isRight ? '240px' : '210px';
+                boxes[j].style.maxWidth = isRight ? '48%' : '46%';
                 boxes[j].style.height = '120px';
                 boxes[j].style.display = 'flex';
                 boxes[j].style.alignItems = 'center';
                 boxes[j].style.justifyContent = 'center';
-                boxes[j].style.flex = '0 0 160px';
+                boxes[j].style.flex = '0 0 auto';
                 boxes[j].style.overflow = 'hidden';
                 boxes[j].style.backgroundColor = '#ffffff';
                 const img = boxes[j].querySelector('img');
                 if (img) {
-                    img.style.width = '100%';
-                    img.style.height = '100%';
+                    img.style.maxWidth = '100%';
+                    img.style.maxHeight = '100%';
+                    img.style.width = 'auto';
+                    img.style.height = 'auto';
                     img.style.objectFit = 'contain';
                     img.style.display = 'block';
+                    img.style.margin = 'auto';
                 }
             }
         }
@@ -275,10 +282,13 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
                         const img = document.createElement('img');
                         img.src = data.url;
                         img.className = 'local-cdm-logo-img';
-                        img.style.width = '100%';
-                        img.style.height = '100%';
+                        img.style.maxWidth = '100%';
+                        img.style.maxHeight = '100%';
+                        img.style.width = 'auto';
+                        img.style.height = 'auto';
                         img.style.objectFit = 'contain';
                         img.style.display = 'block';
+                        img.style.margin = 'auto';
                         box.appendChild(img);
                     }).catch(function() {
                         box.classList.remove('local-cdm-logo-uploading');

@@ -145,7 +145,16 @@ class ai_course_builder {
             throw new moodle_exception('errorsyllabusrequired', 'local_coursedesignmauri');
         }
 
-        $file = reset($files);
+        return self::extract_syllabus_text_from_stored_file(reset($files));
+    }
+
+    /**
+     * Extracts normalized syllabus plain text from any Moodle stored_file (draft or resource).
+     *
+     * @param \stored_file $file Stored syllabus file.
+     * @return array{text: string, filename: string}
+     */
+    public static function extract_syllabus_text_from_stored_file(\stored_file $file): array {
         $filename = (string) $file->get_filename();
         $ext = core_text::strtolower((string) pathinfo($filename, PATHINFO_EXTENSION));
         $tmpfile = $file->copy_content_to_temp('local_cdm_ai_');
@@ -174,6 +183,37 @@ class ai_course_builder {
             'text' => $text,
             'filename' => $filename,
         ];
+    }
+
+    /**
+     * Extracts only the justified Sumilla HTML from raw syllabus text (without footer or extra fluff).
+     *
+     * @param string $fulltext Extracted syllabus text.
+     * @return string Clean justified Sumilla HTML, or empty string if no Sumilla section was found.
+     */
+    public static function extract_sumilla_html_from_text(string $fulltext): string {
+        $pat = '/II\.\s*SUMILLA\s*[:.]?\s*(.{20,3500}?)'
+            . '(?=\s*(?:\r?\n|\s)\s*(?:III+\s*\.|3\s*\.|COMPETENCIAS)\b|$)/isu';
+        if (!preg_match($pat, $fulltext, $m)) {
+            return '';
+        }
+        $sumilla = trim((string) preg_replace('/[ \t]{2,}/', ' ', $m[1]));
+        $sumilla = (string) preg_replace(
+            '/(?:\s*(?:III|IV|V)+\s*\.\s*(?:COMPETENCIAS|PLANEACI[OÓ]N).*|\s+(?:III|IV)\.?|\s+3\.1\.\s*Competencias.*)$/isu',
+            '',
+            $sumilla
+        );
+        $sumilla = trim($sumilla);
+        if ($sumilla === '') {
+            return '';
+        }
+        $sumillahtml = self::format_justified_paragraphs(core_text::substr($sumilla, 0, 2200));
+        if ($sumillahtml === '') {
+            return '';
+        }
+        return '<div class="local-cdm-welcome-sumilla" style="text-align: justify;">'
+            . $sumillahtml
+            . '</div>';
     }
 
     /**
@@ -1033,10 +1073,12 @@ class ai_course_builder {
         $currentunit = '';
         $currentweek = null;
         $inplanning = false;
+        $inunitbib = false;
 
         foreach ($lines as $line) {
             if (preg_match('/^IV\.\s*PLANEACI[OÓ]N/iu', $line)) {
                 $inplanning = true;
+                $inunitbib = false;
             }
             if ($currentweek !== null && preg_match($stoppattern, $line)) {
                 $weeksbynum[$currentweek['weeknum']] = $currentweek;
@@ -1050,6 +1092,7 @@ class ai_course_builder {
                 }
                 $currentunit = core_text::substr($line, 0, 220);
                 $inplanning = true;
+                $inunitbib = false;
                 continue;
             }
             if (!$inplanning && empty($units)) {
@@ -1068,6 +1111,7 @@ class ai_course_builder {
                     if ($currentweek !== null) {
                         $weeksbynum[$currentweek['weeknum']] = $currentweek;
                     }
+                    $inunitbib = false;
                     $rest = trim((string) $m[3]);
                     if (!isset($weeksbynum[$wnum])) {
                         $currentweek = [
@@ -1101,12 +1145,15 @@ class ai_course_builder {
                             $currentweek['product'] = self::trim_dangling_spanish_stopword($prod);
                         }
                     } else if (stripos($line, 'BIBLIOGRAF') !== false) {
+                        $inunitbib = true;
                         $bibpat = '/^.*?BIBLIOGRAF[IÍ]A(?:\s+DE\s+LA\s+UNIDAD)?\s*[:\-]?\s*/iu';
                         $bib = trim((string) preg_replace($bibpat, '', $line));
                         if ($bib !== '') {
                             $currentweek['bibliography'] = $bib;
                         }
                     }
+                } else if ($inunitbib || preg_match('/^[•●▪]\s*\S+/u', $line)) {
+                    $currentweek['bibliography'] = trim($currentweek['bibliography'] . "\n" . $line);
                 } else if (stripos($line, 'RECURSOS') === 0) {
                     $currentweek['resources'] = $line;
                 } else {
@@ -1431,24 +1478,15 @@ class ai_course_builder {
 
         $domainphrase = self::extract_course_domain_phrase($coursename, $sumilla);
 
-        $welcome = '';
-        $sumillahtml = self::format_justified_paragraphs(core_text::substr($sumilla, 0, 2200));
-        if ($sumillahtml !== '') {
-            $welcome .= '<div class="local-cdm-welcome-sumilla" style="text-align: justify;">'
-                . $sumillahtml
-                . '</div>';
-        } else {
-            $welcome .= '<p class="local-cdm-welcome-p" style="text-align: justify; line-height: 1.65;">'
+        $welcome = self::extract_sumilla_html_from_text($fulltext);
+        if ($welcome === '') {
+            $welcome = '<p class="local-cdm-welcome-p" style="text-align: justify; line-height: 1.65;">'
                 . get_string('defaultwelcomebody', 'local_coursedesignmauri')
                 . '</p>';
         }
-        if ($teachername !== '') {
-            $welcome .= '<div class="local-cdm-welcome-footer" '
-                . 'style="margin-top: 1rem; padding-top: 0.65rem; border-top: 1px solid rgba(0, 0, 0, 0.14); '
-                . 'text-align: right; font-weight: 600;">'
-                . s(get_string('welcometeacherfooter', 'local_coursedesignmauri', $teachername))
-                . '</div>';
-        }
+        $welcome .= self::build_welcome_teacher_footer_from_names(
+            $teachername !== '' ? array_map('trim', explode(',', $teachername)) : []
+        );
 
         $generalhtml = '<h3>' . s($coursename) . '</h3>';
         if ($competencias !== '') {
@@ -1558,14 +1596,40 @@ class ai_course_builder {
     }
 
     /**
-     * Strips trailing incomplete Spanish articles, prepositions, or conjunctions from titles/clauses.
+     * Builds the right-aligned welcome footer showing singular "Docente:" or plural "Docentes:".
+     *
+     * @param string[] $names Non-empty teacher names.
+     * @return string
+     */
+    public static function build_welcome_teacher_footer_from_names(array $names): string {
+        $clean = [];
+        foreach ($names as $n) {
+            $n = trim((string) $n);
+            if ($n !== '' && !in_array($n, $clean, true)) {
+                $clean[] = $n;
+            }
+        }
+        if (empty($clean)) {
+            return '';
+        }
+        $key = (count($clean) > 1) ? 'welcometeachersfooter' : 'welcometeacherfooter';
+        return '<div class="local-cdm-welcome-footer" '
+            . 'style="margin-top: 1rem; padding-top: 0.65rem; border-top: 1px solid rgba(0, 0, 0, 0.14); '
+            . 'text-align: right; font-weight: 600;">'
+            . s(get_string($key, 'local_coursedesignmauri', implode(', ', $clean)))
+            . '</div>';
+    }
+
+    /**
+     * Strips trailing incomplete Spanish articles, prepositions, pronouns, or conjunctions.
      *
      * @param string $text Candidate phrase.
      * @return string
      */
     protected static function trim_dangling_spanish_stopword(string $text): string {
         $text = trim($text, " \t\n\r\0\x0B.,;:-");
-        $stoppat = '/\s+(?:de|del|la|el|los|las|un|una|unos|unas|y|e|o|u|en|a|al|para|por|con|sin|su|sus|que|sobre|entre)$/iu';
+        $stoppat = '/\s+(?:de|del|la|el|los|las|un|una|unos|unas|y|e|o|u|en|a|al|para|por|con|sin|'
+            . 'su|sus|que|sobre|entre|se|le|les|me|te|nos)$/iu';
         for ($i = 0; $i < 4; $i++) {
             $next = trim((string) preg_replace($stoppat, '', $text), " \t\n\r\0\x0B.,;:-");
             if ($next === $text || core_text::strlen($next) < 6) {
@@ -1691,7 +1755,7 @@ class ai_course_builder {
             if (preg_match('/^(?:Presentaci[oó]n\s+del\s+S[IÍ]LABO|PRODUCTOS|BIBLIOGRAF|RECURSOS)/iu', $t)) {
                 continue;
             }
-            $t = self::safe_truncate_words($t, 240);
+            $t = self::safe_truncate_words($t, 280);
             if ($t !== '') {
                 $items[] = $t;
             }

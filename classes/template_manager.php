@@ -153,7 +153,8 @@ class template_manager {
 
         if ($filename !== null && $filename !== '') {
             return '<img src="@@PLUGINFILE@@/' . rawurlencode($filename) . '" alt="' . $alt . '" '
-                . 'class="local-cdm-logo-img" style="width: 100%; height: 100%; object-fit: contain; display: block;">';
+                . 'class="local-cdm-logo-img" style="max-width: 100%; max-height: 100%; '
+                . 'width: auto; height: auto; object-fit: contain; display: block; margin: auto;">';
         }
 
         $label = $ischool
@@ -199,15 +200,15 @@ class template_manager {
         return '<div class="' . self::WELCOME_MARKER . ' alert alert-info p-4">'
             . '<div class="local-cdm-welcome-row d-flex justify-content-between align-items-center mb-3" style="gap: 1rem;">'
             . '<div class="local-cdm-logo-box local-cdm-logo-left" data-slot="institutional" '
-            . 'style="width: 160px; height: 120px; background: #ffffff; border: 2px dashed #6c9bd2; '
-            . 'border-radius: 8px; padding: 8px; display: flex; align-items: center; justify-content: center; '
-            . 'overflow: hidden; flex-shrink: 0; text-align: center;">'
+            . 'style="box-sizing: border-box; width: 210px; max-width: 46%; height: 120px; background: #ffffff; '
+            . 'border: 2px dashed #6c9bd2; border-radius: 8px; padding: 8px; display: flex; align-items: center; '
+            . 'justify-content: center; overflow: hidden; flex: 0 0 auto; text-align: center;">'
             . $instslot
             . '</div>'
             . '<div class="local-cdm-logo-box local-cdm-logo-right" data-slot="school" '
-            . 'style="width: 160px; height: 120px; background: #ffffff; border: 2px dashed #6c9bd2; '
-            . 'border-radius: 8px; padding: 8px; display: flex; align-items: center; justify-content: center; '
-            . 'overflow: hidden; flex-shrink: 0; text-align: center;">'
+            . 'style="box-sizing: border-box; width: 240px; max-width: 48%; height: 120px; background: #ffffff; '
+            . 'border: 2px dashed #6c9bd2; border-radius: 8px; padding: 8px; display: flex; align-items: center; '
+            . 'justify-content: center; overflow: hidden; flex: 0 0 auto; text-align: center;">'
             . $schoolslot
             . '</div>'
             . '</div>'
@@ -484,18 +485,6 @@ class template_manager {
         if ($welcometitle === '') {
             $welcometitle = get_string('defaultwelcometitle', 'local_coursedesignmauri');
         }
-        $welcomeitemid = (int) ($options['welcomeitemid'] ?? 0);
-        $instdraftid = (int) ($options['instlogodraftitemid'] ?? 0);
-        $schooldraftid = (int) ($options['schoollogodraftitemid'] ?? 0);
-        [$welcomehtml, $welcomeitemid] = self::prepare_welcome_intro_with_logos(
-            $welcometitle,
-            (string) ($options['welcomecontent'] ?? self::get_default_welcome_html()),
-            $welcomeitemid,
-            $instdraftid,
-            $schooldraftid
-        );
-        $welcomeformat = (int) ($options['welcomecontentformat'] ?? FORMAT_HTML);
-
         $syllabustitle = trim((string) (
             $options['syllabustitle'] ?? get_string('defaultsyllabustitle', 'local_coursedesignmauri')
         ));
@@ -508,6 +497,25 @@ class template_manager {
             throw new moodle_exception('errorsyllabusrequired', 'local_coursedesignmauri');
         }
         $existingaction = ($options['existingaction'] ?? 'update') === 'append' ? 'append' : 'update';
+
+        $rawwelcomecontent = (string) ($options['welcomecontent'] ?? self::get_default_welcome_html());
+        $resolvedwelcome = self::resolve_welcome_sumilla_and_teachers(
+            $course,
+            $rawwelcomecontent,
+            $syllabusdraftitemid,
+            $syllabustitle
+        );
+        $welcomeitemid = (int) ($options['welcomeitemid'] ?? 0);
+        $instdraftid = (int) ($options['instlogodraftitemid'] ?? 0);
+        $schooldraftid = (int) ($options['schoollogodraftitemid'] ?? 0);
+        [$welcomehtml, $welcomeitemid] = self::prepare_welcome_intro_with_logos(
+            $welcometitle,
+            $resolvedwelcome,
+            $welcomeitemid,
+            $instdraftid,
+            $schooldraftid
+        );
+        $welcomeformat = (int) ($options['welcomecontentformat'] ?? FORMAT_HTML);
 
         // Multi-teacher formats ("Pestaña" / "Mosaico").
         if ($structuretype === self::STRUCTURE_TABS || $structuretype === self::STRUCTURE_TILES) {
@@ -1741,7 +1749,11 @@ class template_manager {
                 $img->setAttribute('src', '@@PLUGINFILE@@/' . rawurlencode($filename));
                 $img->setAttribute('alt', $alt);
                 $img->setAttribute('class', 'local-cdm-logo-img');
-                $img->setAttribute('style', 'width: 100%; height: 100%; object-fit: contain; display: block;');
+                $img->setAttribute(
+                    'style',
+                    'max-width: 100%; max-height: 100%; width: auto; height: auto; '
+                    . 'object-fit: contain; display: block; margin: auto;'
+                );
                 $target->appendChild($img);
 
                 $root = $dom->getElementById('local-cdm-root');
@@ -1935,6 +1947,91 @@ class template_manager {
         }
 
         return $repaired;
+    }
+
+    /**
+     * Resolves the course welcome body using the syllabus Sumilla (when welcome is default/empty)
+     * and appends an automatic footer listing all enrolled course teachers ("Docente:" / "Docentes:").
+     *
+     * @param stdClass $course Course record.
+     * @param string $rawbody Submitted welcome editor HTML.
+     * @param int $syllabusdraftitemid Draft item ID containing the uploaded syllabus.
+     * @param string $syllabustitle Syllabus resource title fallback.
+     * @return string
+     */
+    protected static function resolve_welcome_sumilla_and_teachers(
+        stdClass $course,
+        string $rawbody,
+        int $syllabusdraftitemid,
+        string $syllabustitle = ''
+    ): string {
+        global $USER;
+
+        $body = self::extract_welcome_body_html($rawbody);
+        // Strip any prior teacher footer so we always regenerate the current enrolled teachers list.
+        $body = (string) preg_replace(
+            '/<div[^>]*class="[^"]*local-cdm-welcome-footer[^"]*"[^>]*>.*?<\/div>/is',
+            '',
+            $body
+        );
+        $plain = trim(strip_tags($body));
+        $isdefault = ($plain === '')
+            || (stripos($plain, 'Estimados estudiantes, les damos la más cordial bienvenida') !== false)
+            || (stripos($plain, 'Dear students, welcome to this course') !== false);
+
+        $syllabustext = '';
+        try {
+            if (self::draft_has_files($syllabusdraftitemid)) {
+                $extracted = ai_course_builder::extract_syllabus_text_from_draft($syllabusdraftitemid);
+                $syllabustext = (string) ($extracted['text'] ?? '');
+            } else {
+                [, $existingsyllabus] = self::find_existing_section_items($course, 0, '', $syllabustitle);
+                if ($existingsyllabus) {
+                    $modcontext = context_module::instance((int) $existingsyllabus->id);
+                    $fs = get_file_storage();
+                    $files = $fs->get_area_files($modcontext->id, 'mod_resource', 'content', 0, 'id', false);
+                    if (!empty($files)) {
+                        $extracted = ai_course_builder::extract_syllabus_text_from_stored_file(reset($files));
+                        $syllabustext = (string) ($extracted['text'] ?? '');
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            $syllabustext = '';
+        }
+
+        if ($isdefault && $syllabustext !== '') {
+            $sumillahtml = ai_course_builder::extract_sumilla_html_from_text($syllabustext);
+            if ($sumillahtml !== '') {
+                $body = $sumillahtml;
+            }
+        }
+
+        $names = [];
+        foreach (self::get_course_teachers($course) as $teacher) {
+            $tname = trim((string) ($teacher->fullname ?? ''));
+            if ($tname !== '') {
+                $names[] = $tname;
+            }
+        }
+        if (empty($names) && $syllabustext !== '') {
+            $pat = '/(?:Docente(?:\(s\))?|Profesor(?:a)?|Catedr[aá]tico(?:\(a\))?)\s*[:\-]\s*([^\r\n]+)/iu';
+            if (preg_match($pat, $syllabustext, $m)) {
+                $candidate = trim((string) preg_replace(
+                    '/\s+(?:Correo|Email|Condici[oó]n|Categor[ií]a|Dedicaci[oó]n|\d+\.\d+\.).*$/iu',
+                    '',
+                    $m[1]
+                ));
+                if (core_text::strlen($candidate) >= 3) {
+                    $names[] = core_text::substr($candidate, 0, 140);
+                }
+            }
+        }
+        if (empty($names) && !empty($USER->id) && isloggedin() && !isguestuser() && !is_siteadmin()) {
+            $names[] = fullname($USER);
+        }
+
+        return $body . ai_course_builder::build_welcome_teacher_footer_from_names($names);
     }
 
     /**

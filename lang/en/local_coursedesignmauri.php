@@ -161,6 +161,7 @@ $string['aiverificationnoticetitle'] = 'Teacher review notice';
 $string['aiverificationnotice'] = 'Dear teacher, you must verify the course content and update the information.';
 $string['aiverificationack'] = 'Understood';
 $string['welcometeacherfooter'] = 'Instructor: {$a}';
+$string['welcometeachersfooter'] = 'Instructors: {$a}';
 $string['aicoursecreatedsuccess'] = 'Course automatically designed with AI from the syllabus: {$a->sections} sections and {$a->activities} activities created.';
 $string['erroraiunavailable'] = 'No active Moodle AI provider supporting text generation is configured on this site.';
 $string['erroraimultiteacherblocked'] = 'AI course creation is only available when the course has at most 1 active teacher.';

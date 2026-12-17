@@ -161,6 +161,7 @@ $string['aiverificationnoticetitle'] = 'Aviso de verificación docente';
 $string['aiverificationnotice'] = 'Estimado docente debe verificar el contenido del curso y actualizar la información';
 $string['aiverificationack'] = 'Entendido';
 $string['welcometeacherfooter'] = 'Docente: {$a}';
+$string['welcometeachersfooter'] = 'Docentes: {$a}';
 $string['aicoursecreatedsuccess'] = 'Curso diseñado automáticamente con IA según el sílabo: se crearon {$a->sections} secciones y {$a->activities} actividades.';
 $string['erroraiunavailable'] = 'No hay ningún proveedor de IA activo en Moodle configurado para generar texto.';
 $string['erroraimultiteacherblocked'] = 'La creación del curso con IA solo está disponible en cursos con un máximo de 1 docente activo.';

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.2 (2026-12-17)
+- Automatically populate the Welcome banner body with the justified Syllabus Sumilla extract (when using the default template welcome) and append an auto-detected teacher footer listing all enrolled course teachers (`Docente:` for 1, `Docentes:` for multi-teacher courses such as 3+ teachers) across both single-teacher and multi-teacher (`Pestañas` / `Mosaico`) template modes.
+- Enlarged logo containers (`210px` left / `240px` right, `box-sizing: border-box`) and switched logo image CSS to `max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain;` so wide school logos scale cleanly inside the box without ever clipping.
+- Filtered unit bibliography bullets (`• ...`) out of Week 17 and section summaries, fixed trailing `y se` pronoun trimming in Semana 3, and expanded Week 16 topic phrase boundaries.
+
 ## 1.7.1 (2026-12-17)
 - Added `safe_truncate_words()` and complete-clause truncation across weekly titles, section summaries, topic clauses, and activity names so words are never chopped mid-syllable.
 - Filtered `BIBLIOGRAFÍA DE LA UNIDAD`, `PARCIAL` fragments, and `(EVIDENCIAS):` prefixes cleanly out of weekly titles and product labels, and contracted `"a el ámbito"` to `"al ámbito"`.

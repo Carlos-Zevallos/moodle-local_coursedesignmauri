@@ -23,7 +23,9 @@
 }
 
 .local-cdm-logo-box {
-    width: 160px;
+    box-sizing: border-box;
+    width: 210px;
+    max-width: 46%;
     height: 120px;
     background: #ffffff;
     border: 2px dashed #6c9bd2;
@@ -33,9 +35,14 @@
     align-items: center;
     justify-content: center;
     overflow: hidden;
-    flex-shrink: 0;
+    flex: 0 0 auto;
     text-align: center;
     transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.local-cdm-logo-box.local-cdm-logo-right {
+    width: 240px;
+    max-width: 48%;
 }
 
 .local-cdm-logo-box.local-cdm-logo-editable {
@@ -72,13 +79,15 @@
     margin-bottom: 4px;
 }
 
+.local-coursedesignmauri-welcome .local-cdm-logo-box img,
 .local-cdm-logo-img {
-    width: 100%;
-    height: 100%;
-    max-width: 100%;
-    max-height: 100%;
-    object-fit: contain;
-    display: block;
+    max-width: 100% !important;
+    max-height: 100% !important;
+    width: auto !important;
+    height: auto !important;
+    object-fit: contain !important;
+    display: block !important;
+    margin: auto !important;
 }
 
 .local-coursedesignmauri-bar {
