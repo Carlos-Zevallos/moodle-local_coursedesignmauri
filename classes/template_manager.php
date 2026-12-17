@@ -699,7 +699,10 @@ class template_manager {
                         && (strpos($lname, 'guía de estudio:') === 0 || strpos($lname, 'study guide:') === 0)) {
                         $role = 'page';
                     } else if ($ecm->modname === 'forum'
-                        && (strpos($lname, 'foro ') === 0 || strpos($lname, 'academic forum:') === 0)) {
+                        && (strpos($lname, 'foro ') === 0
+                            || strpos($lname, 'academic forum:') === 0
+                            || strpos($lname, 'case analysis forum:') === 0
+                            || strpos($lname, 'discussion forum:') === 0)) {
                         $role = 'forum';
                     } else if ($ecm->modname === 'assign'
                         && (strpos($lname, 'tarea / evidencia:') === 0
@@ -707,6 +710,9 @@ class template_manager {
                             || strpos($lname, 'evaluación práctica:') === 0
                             || strpos($lname, 'práctica aplicada:') === 0
                             || strpos($lname, 'actividad práctica:') === 0
+                            || strpos($lname, 'practical evaluation:') === 0
+                            || strpos($lname, 'practical workshop:') === 0
+                            || strpos($lname, 'applied practice:') === 0
                             || strpos($lname, 'assignment') === 0)) {
                         $role = 'assign';
                     }

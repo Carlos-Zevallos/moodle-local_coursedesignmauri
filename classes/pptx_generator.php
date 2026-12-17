@@ -50,7 +50,8 @@ class pptx_generator {
             return null;
         }
 
-        $tmpbase = tempnam(sys_get_temp_dir(), 'cdm_ppt_');
+        $tmpdir = function_exists('make_request_directory') ? make_request_directory() : sys_get_temp_dir();
+        $tmpbase = tempnam($tmpdir, 'cdm_ppt_');
         if ($tmpbase === false) {
             return null;
         }

@@ -310,28 +310,6 @@ class ai_course_builder {
      * @return string
      */
     protected static function extract_pdf_text(string $filepath): string {
-        global $CFG;
-
-        if (!empty($CFG->pathtopdftotext) && is_executable($CFG->pathtopdftotext) && function_exists('proc_open')) {
-            $cmd = escapeshellarg($CFG->pathtopdftotext) . ' -enc UTF-8 ' . escapeshellarg($filepath) . ' -';
-            $descriptors = [
-                0 => ['pipe', 'r'],
-                1 => ['pipe', 'w'],
-                2 => ['pipe', 'w'],
-            ];
-            $proc = @proc_open($cmd, $descriptors, $pipes);
-            if (is_resource($proc)) {
-                fclose($pipes[0]);
-                $stdout = stream_get_contents($pipes[1]);
-                fclose($pipes[1]);
-                fclose($pipes[2]);
-                $exit = proc_close($proc);
-                if ($exit === 0 && is_string($stdout) && trim($stdout) !== '') {
-                    return $stdout;
-                }
-            }
-        }
-
         $raw = (string) file_get_contents($filepath);
         if ($raw === '') {
             return '';
@@ -833,10 +811,16 @@ class ai_course_builder {
             );
 
             $topicexcerpt = core_text::substr(implode("\n", array_slice($topics, 0, 12)), 0, 900);
-            $prompt = "Para el curso universitario \"{$coursename}\", diseña una actividad o recurso formativo "
-                . "sobre \"{$secname}\"" . ($unitinfo !== '' ? " ({$unitinfo})" : '') . ". "
-                . "Contenidos del sílabo: " . ($topicexcerpt !== '' ? $topicexcerpt : $secname) . ". "
-                . ($unitproduct !== '' ? "Producto o evidencia esperada: {$unitproduct}. " : '');
+            $prodclause = $unitproduct !== ''
+                ? get_string('aiprompt_product', 'local_coursedesignmauri', $unitproduct)
+                : '';
+            $prompt = get_string('aiprompt_template', 'local_coursedesignmauri', (object) [
+                'course' => $coursename,
+                'section' => $secname,
+                'unit' => $unitinfo !== '' ? " ({$unitinfo})" : '',
+                'topics' => $topicexcerpt !== '' ? $topicexcerpt : $secname,
+                'product' => $prodclause,
+            ]);
 
             $sections[] = [
                 'name' => $secname,
@@ -1422,15 +1406,15 @@ class ai_course_builder {
     protected static function extract_course_domain_phrase(string $coursename, string $sumilla): string {
         $haystack = core_text::strtolower($coursename . ' ' . $sumilla);
         if (strpos($haystack, 'investigaciones jur') !== false || strpos($haystack, 'derecho') !== false) {
-            return 'el ámbito de las investigaciones jurídicas';
+            return get_string('aidomain_legal', 'local_coursedesignmauri');
         }
         if (preg_match('/carrera\s+profesional\s+de\s+([^\.,;\r\n]+)/iu', $sumilla, $m)) {
             $career = trim($m[1]);
             if ($career !== '') {
-                return 'la formación profesional en ' . $career;
+                return get_string('aidomain_career', 'local_coursedesignmauri', $career);
             }
         }
-        return 'el contexto académico de ' . $coursename;
+        return get_string('aidomain_course', 'local_coursedesignmauri', $coursename);
     }
 
     /**
@@ -1490,18 +1474,20 @@ class ai_course_builder {
 
         $generalhtml = '<h3>' . s($coursename) . '</h3>';
         if ($competencias !== '') {
-            $generalhtml .= '<h4>Competencias</h4><p style="text-align: justify;">' . nl2br(s($competencias)) . '</p>';
+            $generalhtml .= '<h4>' . get_string('aicomp_competencies', 'local_coursedesignmauri') . '</h4>'
+                . '<p style="text-align: justify;">' . nl2br(s($competencias)) . '</p>';
         }
         if ($metodologia !== '') {
-            $generalhtml .= '<h4>Metodología didáctica</h4><p style="text-align: justify;">' . nl2br(s($metodologia)) . '</p>';
+            $generalhtml .= '<h4>' . get_string('aicomp_methodology', 'local_coursedesignmauri') . '</h4>'
+                . '<p style="text-align: justify;">' . nl2br(s($metodologia)) . '</p>';
         }
         if ($evaluacion !== '') {
-            $generalhtml .= '<h4>Sistema de evaluación y valoración</h4><p style="text-align: justify;">'
-                . nl2br(s($evaluacion)) . '</p>';
+            $generalhtml .= '<h4>' . get_string('aicomp_evaluation', 'local_coursedesignmauri') . '</h4>'
+                . '<p style="text-align: justify;">' . nl2br(s($evaluacion)) . '</p>';
         }
         if ($bibliografia !== '') {
-            $generalhtml .= '<h4>Bibliografía general</h4><p style="text-align: justify;">'
-                . nl2br(s($bibliografia)) . '</p>';
+            $generalhtml .= '<h4>' . get_string('aicomp_bibliography', 'local_coursedesignmauri') . '</h4>'
+                . '<p style="text-align: justify;">' . nl2br(s($bibliografia)) . '</p>';
         }
         if ($generalhtml === '<h3>' . s($coursename) . '</h3>') {
             $generalhtml .= '<p>' . get_string('defaultsyllabusintro', 'local_coursedesignmauri') . '</p>';
@@ -1535,7 +1521,8 @@ class ai_course_builder {
             $html .= '<p><strong>' . s($unit) . '</strong></p>';
         }
         if ($strategy !== '') {
-            $html .= '<p><em>Estrategia didáctica:</em> ' . s($strategy) . '</p>';
+            $html .= '<p><em>' . get_string('aisummary_strategy', 'local_coursedesignmauri') . '</em> '
+                . s($strategy) . '</p>';
         }
         $clean = array_values(array_filter(array_map('trim', $topics), static function ($l) {
             return core_text::strlen($l) > 4;
@@ -1548,7 +1535,8 @@ class ai_course_builder {
             $html .= '</ul>';
         }
         if ($product !== '') {
-            $html .= '<p><strong>Producto / Evidencia:</strong> ' . s($product) . '</p>';
+            $html .= '<p><strong>' . get_string('aisummary_product', 'local_coursedesignmauri') . '</strong> '
+                . s($product) . '</p>';
         }
         return $html;
     }
@@ -1574,12 +1562,13 @@ class ai_course_builder {
     ): string {
         $html = '<h3>' . s($secname) . '</h3>';
         if ($unit !== '') {
-            $html .= '<p><strong>Unidad:</strong> ' . s($unit) . '</p>';
+            $html .= '<p><strong>' . get_string('aiguide_unit', 'local_coursedesignmauri') . '</strong> ' . s($unit) . '</p>';
         }
         if ($strategy !== '') {
-            $html .= '<p><strong>Metodología / Estrategia:</strong> ' . s($strategy) . '</p>';
+            $html .= '<p><strong>' . get_string('aiguide_strategy', 'local_coursedesignmauri') . '</strong> '
+                . s($strategy) . '</p>';
         }
-        $html .= '<h4>Contenidos temáticos del sílabo</h4><ul>';
+        $html .= '<h4>' . get_string('aiguide_topics', 'local_coursedesignmauri') . '</h4><ul>';
         foreach (array_slice($topics, 0, 12) as $t) {
             if (core_text::strlen(trim($t)) > 3) {
                 $html .= '<li>' . s($t) . '</li>';
@@ -1587,10 +1576,12 @@ class ai_course_builder {
         }
         $html .= '</ul>';
         if ($product !== '') {
-            $html .= '<h4>Producto / Evidencia de aprendizaje</h4><p>' . s($product) . '</p>';
+            $html .= '<h4>' . get_string('aiguide_product', 'local_coursedesignmauri') . '</h4><p>'
+                . s($product) . '</p>';
         }
         if ($biblio !== '') {
-            $html .= '<h4>Referencias bibliográficas</h4><p>' . nl2br(s(core_text::substr($biblio, 0, 700))) . '</p>';
+            $html .= '<h4>' . get_string('aiguide_references', 'local_coursedesignmauri') . '</h4><p>'
+                . nl2br(s(core_text::substr($biblio, 0, 700))) . '</p>';
         }
         return $html;
     }
@@ -1672,10 +1663,12 @@ class ai_course_builder {
      */
     protected static function format_spanish_domain_clause(string $prep, string $phrase): string {
         $phrase = trim($phrase);
-        if ($prep === 'a' && stripos($phrase, 'el ') === 0) {
-            return 'al ' . substr($phrase, 3);
+        $key = ($prep === 'a') ? 'aidomain_to' : 'aidomain_in';
+        $clause = get_string($key, 'local_coursedesignmauri', $phrase);
+        if (stripos($clause, 'a el ') === 0) {
+            return 'al ' . substr($clause, 5);
         }
-        return $prep . ' ' . $phrase;
+        return $clause;
     }
 
     /**
@@ -1833,7 +1826,7 @@ class ai_course_builder {
                 'title' => get_string('pptxslidepurpose', 'local_coursedesignmauri'),
                 'subtitle' => $unit !== '' ? $unit : $secname,
                 'bullets' => array_merge(
-                    $strategy !== '' ? ["Estrategia didáctica: {$strategy}"] : [],
+                    $strategy !== '' ? [get_string('aipptx_strategy', 'local_coursedesignmauri', $strategy)] : [],
                     array_slice($cleanbullets, 0, 4)
                 ),
                 'footer' => $secname,
@@ -1851,15 +1844,18 @@ class ai_course_builder {
                 'subtitle' => $product !== '' ? $product : get_string('defaultactivitysubtitle', 'local_coursedesignmauri'),
                 'bullets' => array_filter([
                     $product !== ''
-                        ? "Evidencia / Producto: {$product}"
-                        : 'Participa en las actividades prácticas y foros de la semana.',
+                        ? get_string('aipptx_evidence', 'local_coursedesignmauri', $product)
+                        : get_string('aipptx_defaultactivity', 'local_coursedesignmauri'),
                     $resourcesnote !== '' ? $resourcesnote : '',
-                    $biblio !== '' ? 'Bibliografía: ' . core_text::substr($biblio, 0, 180) : '',
+                    $biblio !== ''
+                        ? get_string('aipptx_biblio', 'local_coursedesignmauri', core_text::substr($biblio, 0, 180))
+                        : '',
                 ]),
                 'footer' => $coursename,
             ],
         ];
-        $pptfilename = 'Presentacion_S' . str_pad((string) $secnum, 2, '0', STR_PAD_LEFT) . '.pptx';
+        $pptfilename = get_string('aipptx_filenameprefix', 'local_coursedesignmauri')
+            . str_pad((string) $secnum, 2, '0', STR_PAD_LEFT) . '.pptx';
         $activities[] = [
             'type' => 'pptx',
             'name' => get_string('pptxresourcetitle', 'local_coursedesignmauri', $secname),
@@ -1894,23 +1890,27 @@ class ai_course_builder {
                 || strpos($joined, 'hipótesis') !== false
                 || strpos($joined, 'hipotesis') !== false);
             $forumtitle = $iscaseforum
-                ? 'Foro de análisis de casos: ' . $concisetopic
-                : 'Foro de debate: ' . $concisetopic;
+                ? get_string('aiforum_casetitle', 'local_coursedesignmauri', $concisetopic)
+                : get_string('aiforum_debatetitle', 'local_coursedesignmauri', $concisetopic);
 
-            $unitclause = $unit !== '' ? ' correspondientes a la ' . self::trim_dangling_spanish_stopword($unit) : '';
-            $forumintro = '<p style="text-align: justify;">'
-                . 'Bienvenidos al foro de debate de la <strong>' . s($sectionlabel) . '</strong>: '
-                . s($concisetopic) . '. Este espacio está destinado al análisis reflexivo y a la discusión '
-                . 'argumentada sobre <strong>' . s($conceptsclause) . '</strong> '
-                . s(self::format_spanish_domain_clause('en', $domainphrase)) . '.'
-                . '</p>'
-                . '<p class="mb-1"><strong>Instrucciones de participación:</strong></p>'
+            $unitclause = $unit !== ''
+                ? get_string('aiforum_unitclause', 'local_coursedesignmauri', self::trim_dangling_spanish_stopword($unit))
+                : '';
+            $forumlead = get_string('aiforum_introlead', 'local_coursedesignmauri', (object) [
+                'section' => s($sectionlabel),
+                'topic' => s($concisetopic),
+                'concepts' => s($conceptsclause),
+                'domainin' => s(self::format_spanish_domain_clause('en', $domainphrase)),
+            ]);
+            $forumintro = '<p style="text-align: justify;">' . $forumlead . '</p>'
+                . '<p class="mb-1"><strong>' . get_string('aiforum_instrheading', 'local_coursedesignmauri') . '</strong></p>'
                 . '<ul>'
-                . '<li>Participe activamente en los hilos de discusión planteados para la ' . s($sectionlabel) . '.</li>'
-                . '<li>Fundamente sus aportes integrando los conceptos revisados sobre '
-                . s($conceptsclause) . s($unitclause) . '.</li>'
-                . '<li>Comente de manera constructiva y respetuosa las intervenciones de al menos uno '
-                . 'de sus compañeros para enriquecer el debate.</li>'
+                . '<li>' . get_string('aiforum_instr1', 'local_coursedesignmauri', s($sectionlabel)) . '</li>'
+                . '<li>' . get_string('aiforum_instr2', 'local_coursedesignmauri', (object) [
+                    'concepts' => s($conceptsclause),
+                    'unitclause' => s($unitclause),
+                ]) . '</li>'
+                . '<li>' . get_string('aiforum_instr3', 'local_coursedesignmauri') . '</li>'
                 . '</ul>';
 
             $activities[] = [
@@ -1921,7 +1921,7 @@ class ai_course_builder {
             ];
         }
 
-        // 4. Strictly classified Assignment (Evaluación, Taller práctico, or Práctica aplicada).
+        // 4. Strictly classified Assignment (Evaluation, Practical workshop, or Applied practice).
         $wantstask = $isunitend
             || $product !== ''
             || strpos($joined, 'taller') !== false
@@ -1944,26 +1944,34 @@ class ai_course_builder {
             $domainin = self::format_spanish_domain_clause('en', $domainphrase);
 
             if ($iseval) {
-                $tasktitle = 'Evaluación práctica: ' . $concisetopic;
-                $tasklead = 'En esta evaluación práctica correspondiente a la <strong>' . s($sectionlabel)
-                    . '</strong> demostrarás el dominio de los aprendizajes sobre <strong>'
-                    . s($conceptsclause) . '</strong> aplicados ' . s($domainto) . '.';
+                $tasktitle = get_string('aiassign_evaltitle', 'local_coursedesignmauri', $concisetopic);
+                $tasklead = get_string('aiassign_evallead', 'local_coursedesignmauri', (object) [
+                    'section' => s($sectionlabel),
+                    'concepts' => s($conceptsclause),
+                    'domainto' => s($domainto),
+                ]);
             } else if ($istaller) {
-                $tasktitle = 'Taller práctico: ' . $concisetopic;
+                $tasktitle = get_string('aiassign_worktitle', 'local_coursedesignmauri', $concisetopic);
                 $taskgoal = ($isunitend && $cleanprod !== '')
-                    ? 'elaborar la evidencia del taller (' . $cleanprod . ')'
-                    : 'desarrollar los ejercicios aplicados y analizar los resultados obtenidos';
-                $tasklead = 'En este taller práctico correspondiente a la <strong>' . s($sectionlabel)
-                    . '</strong> aplicarás los conocimientos sobre <strong>' . s($conceptsclause)
-                    . '</strong> para ' . s($taskgoal) . ' ' . s($domainin) . '.';
+                    ? get_string('aiassign_workgoal_prod', 'local_coursedesignmauri', $cleanprod)
+                    : get_string('aiassign_workgoal_default', 'local_coursedesignmauri');
+                $tasklead = get_string('aiassign_worklead', 'local_coursedesignmauri', (object) [
+                    'section' => s($sectionlabel),
+                    'concepts' => s($conceptsclause),
+                    'goal' => s($taskgoal),
+                    'domainin' => s($domainin),
+                ]);
             } else {
-                $tasktitle = 'Práctica aplicada: ' . $concisetopic;
+                $tasktitle = get_string('aiassign_practtitle', 'local_coursedesignmauri', $concisetopic);
                 $taskgoal = ($isunitend && $cleanprod !== '')
-                    ? 'presentar la evidencia solicitada (' . $cleanprod . ')'
-                    : 'resolver los casos y ejercicios planteados según los contenidos de la sesión';
-                $tasklead = 'En esta actividad práctica correspondiente a la <strong>' . s($sectionlabel)
-                    . '</strong> trabajarás con los fundamentos de <strong>' . s($conceptsclause)
-                    . '</strong> para ' . s($taskgoal) . ' ' . s($domainin) . '.';
+                    ? get_string('aiassign_practgoal_prod', 'local_coursedesignmauri', $cleanprod)
+                    : get_string('aiassign_practgoal_default', 'local_coursedesignmauri');
+                $tasklead = get_string('aiassign_practlead', 'local_coursedesignmauri', (object) [
+                    'section' => s($sectionlabel),
+                    'concepts' => s($conceptsclause),
+                    'goal' => s($taskgoal),
+                    'domainin' => s($domainin),
+                ]);
             }
 
             $taskintro = '<p style="text-align: justify;">' . $tasklead . '</p>';
@@ -1971,21 +1979,19 @@ class ai_course_builder {
             if ($strategy !== '') {
                 $cleanstrat = self::trim_dangling_spanish_stopword($strategy);
                 if ($cleanstrat !== '') {
-                    $bullets[] = 'Desarrolle la actividad conforme a la orientación metodológica del sílabo: '
-                        . s($cleanstrat) . '.';
+                    $bullets[] = get_string('aiassign_bullet_strategy', 'local_coursedesignmauri', s($cleanstrat));
                 }
             }
             if (empty($bullets)) {
-                $bullets[] = 'Desarrolle los procedimientos indicados apoyándose en la presentación y guía de estudio de la '
-                    . s($sectionlabel) . '.';
+                $bullets[] = get_string('aiassign_bullet_default', 'local_coursedesignmauri', s($sectionlabel));
             }
             if ($cleanprod !== '') {
-                $bullets[] = 'Evidencia o producto a entregar: <strong>' . s($cleanprod) . '</strong>.';
+                $bullets[] = get_string('aiassign_bullet_prod', 'local_coursedesignmauri', s($cleanprod));
             } else {
-                $bullets[] = 'Adjunte su archivo con desarrollo completo, tablas o interpretaciones y conclusiones '
-                    . 'antes de la fecha límite.';
+                $bullets[] = get_string('aiassign_bullet_attach', 'local_coursedesignmauri');
             }
-            $taskintro .= '<p class="mb-1"><strong>Indicaciones de desarrollo y entrega:</strong></p><ul>';
+            $taskintro .= '<p class="mb-1"><strong>' . get_string('aiassign_bulletshead', 'local_coursedesignmauri')
+                . '</strong></p><ul>';
             foreach ($bullets as $b) {
                 $taskintro .= '<li>' . $b . '</li>';
             }

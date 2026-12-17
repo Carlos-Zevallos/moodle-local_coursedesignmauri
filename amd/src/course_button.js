@@ -145,7 +145,7 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
         icon.className = 'icon fa fa-exclamation-triangle mr-2 me-2';
         icon.setAttribute('aria-hidden', 'true');
         title.appendChild(icon);
-        title.appendChild(document.createTextNode(noticeCfg.title || 'Aviso'));
+        title.appendChild(document.createTextNode(noticeCfg.title || 'Notice'));
 
         const closeBtn = document.createElement('button');
         closeBtn.type = 'button';
@@ -168,7 +168,7 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
         const ackBtn = document.createElement('button');
         ackBtn.type = 'button';
         ackBtn.className = 'btn btn-primary';
-        ackBtn.textContent = noticeCfg.ackLabel || 'Entendido';
+        ackBtn.textContent = noticeCfg.ackLabel || 'Understood';
         footer.appendChild(ackBtn);
 
         dialog.appendChild(header);

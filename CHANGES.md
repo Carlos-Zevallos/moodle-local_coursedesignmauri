@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.4 (2026-12-17)
+- Moodle Plugin Submission Guidelines compliance release:
+  - Replaced all remaining hardcoded UI strings in `classes/ai_course_builder.php` and `amd/src/course_button.js` with `get_string()` language keys in `lang/en/` and `lang/es/`, and updated English strings to follow Moodle sentence-case style.
+  - Removed `proc_open()` usage from `ai_course_builder::extract_pdf_text()` (pure-PHP PDF stream/coordinate extraction handles all syllabus PDFs directly).
+  - Updated `pptx_generator::create_pptx_temp_file()` to use Moodle's `make_request_directory()`.
+  - Updated `README.md` with accurate Moodle 4.0–5.3, MySQL/PostgreSQL, AI course generation, and GitHub issue tracker links; excluded `TERMS_OF_SALE.md` from free Marketplace distribution packages.
+
 ## 1.7.3 (2026-12-17)
 - Removed bundled predetermined institutional logo so both logo boxes (`institutional` and `school`, `240px × 120px` symmetric) are open drag-and-drop / upload areas for any institution.
 - Added `template_manager::convert_fixed_logos_to_editable()` in `db/upgrade.php` (`2026121710`) to convert any legacy fixed institutional logo slots into editable drag-and-drop dropzones.
