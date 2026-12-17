@@ -24,6 +24,7 @@
 
 require_once(__DIR__ . '/../../config.php');
 
+use local_coursedesignmauri\ai_course_builder;
 use local_coursedesignmauri\form\apply_form;
 use local_coursedesignmauri\template_manager;
 
@@ -58,6 +59,7 @@ if (!$selectedtemplate) {
 
 $teachers = template_manager::get_course_teachers($course);
 $hasmultipleteachers = count($teachers) > 1;
+$aiavailable = (!$hasmultipleteachers && ai_course_builder::is_ai_available());
 $availableformats = template_manager::get_available_formats();
 $existinglayout = template_manager::get_course_layout((int) $course->id);
 $defaultmultistructure = ($existinglayout && $existinglayout->displaymode === template_manager::STRUCTURE_TILES)
@@ -106,6 +108,7 @@ $customdata = [
     'defaultmultistructure' => $defaultmultistructure,
     'defaultsubstructure' => $defaultsubstructure,
     'defaultunitcount' => $defaultmultiunitcount,
+    'aiavailable' => $aiavailable,
 ];
 
 $mform = new apply_form(null, $customdata);
@@ -120,6 +123,29 @@ if ($data = $mform->get_data()) {
     $syllabusintrohtml = $syllabusintro !== ''
         ? '<p>' . nl2br(s($syllabusintro)) . '</p>'
         : '';
+
+    if (!empty($data->createwithai)) {
+        $airesult = template_manager::apply_ai_course_from_syllabus($course, [
+            'structuretype' => $data->structuretype ?? template_manager::STRUCTURE_WEEKS,
+            'welcomeitemid' => $data->welcomecontent_editor['itemid'] ?? 0,
+            'instlogodraftitemid' => $data->logoinstitutional ?? 0,
+            'schoollogodraftitemid' => $data->logoschool ?? 0,
+            'syllabustitle' => $data->syllabustitle,
+            'syllabusintro' => $syllabusintrohtml,
+            'syllabusdraftitemid' => $data->syllabusfile ?? 0,
+            'existingaction' => $data->existingaction ?? 'update',
+        ]);
+        $aimsg = get_string('aicoursecreatedsuccess', 'local_coursedesignmauri', (object) [
+            'sections' => $airesult['sections'],
+            'activities' => $airesult['activities'],
+        ]);
+        redirect(
+            $courseurl,
+            $aimsg . ' ' . get_string('aiverificationnotice', 'local_coursedesignmauri'),
+            null,
+            \core\output\notification::NOTIFY_WARNING
+        );
+    }
 
     $result = template_manager::apply_to_course($course, [
         'structuretype' => $data->structuretype,
@@ -227,6 +253,13 @@ $mform->set_data($defaultdata);
 
 $switchurl = new moodle_url('/local/coursedesignmauri/apply.php', ['id' => $course->id]);
 $PAGE->requires->js_call_amd('local_coursedesignmauri/course_button', 'initTemplateSwitcher', [$switchurl->out(false)]);
+if ($aiavailable) {
+    $PAGE->requires->js_call_amd(
+        'local_coursedesignmauri/course_button',
+        'initAiSyllabusButton',
+        [get_string('aicreatingprogress', 'local_coursedesignmauri')]
+    );
+}
 
 echo $OUTPUT->header();
 echo $OUTPUT->heading(get_string('applyheading', 'local_coursedesignmauri'));

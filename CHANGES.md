@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.4 (2026-12-17)
+- Added automatic detection of Moodle Core AI (`\core_ai\manager` + `\core_ai\aiactions\generate_text`) for single-teacher courses (`<= 1` active teacher).
+- Dynamically displays the **"Create course with AI" (`Crear curso con IA`)** button when an integrated Moodle AI provider is enabled and a Syllabus file is uploaded (automatically hidden when > 1 teacher or no AI provider is active).
+- Generates sections, summaries, study guides (`mod_page`), forums (`mod_forum`), assignments (`mod_assign`), welcome banner, and Syllabus directly from PDF/DOCX/TXT syllabus content, prepending the teacher verification notice in Section 0.
+
 ## 1.6.3 (2026-12-14)
 - Enabled all plugin features (Welcome banner with drag-and-drop logo boxes and Multi-teacher Tabs/Tiles layouts) in the Free Moodle Marketplace release (`local_coursedesignmauri`).
 - Removed external license server configuration and feature gating while retaining all Moodle Marketplace compliance fixes from `1.6.1`.

@@ -153,6 +153,19 @@ $string['appliedweeksmsg'] = '{$a} semanas de clases';
 $string['appliedunitsmsg'] = '{$a} unidades';
 $string['templateappliedsuccess'] = 'Plantilla aplicada correctamente: se crearon {$a}, el anuncio editable de bienvenida y el recurso Sílabo.';
 
+$string['aicoursebuilderlabel'] = 'Diseño automático con IA de Moodle';
+$string['aicoursebuilderdesc'] = 'Se detectó una IA integrada en Moodle. Al hacer clic en el botón inferior, la IA diseñará automáticamente todo el curso (secciones, resúmenes, materiales y actividades) de acuerdo con el sílabo cargado.';
+$string['createcoursewithai'] = 'Crear curso con IA';
+$string['aicreatingprogress'] = 'Diseñando curso con IA según tu sílabo...';
+$string['aiverificationnoticetitle'] = 'Aviso de verificación docente';
+$string['aiverificationnotice'] = 'Estimado docente debe verificar el contenido del curso y actualizar la información';
+$string['aicoursecreatedsuccess'] = 'Curso diseñado automáticamente con IA según el sílabo: se crearon {$a->sections} secciones y {$a->activities} actividades.';
+$string['erroraiunavailable'] = 'No hay ningún proveedor de IA activo en Moodle configurado para generar texto.';
+$string['erroraimultiteacherblocked'] = 'La creación del curso con IA solo está disponible en cursos con un máximo de 1 docente activo.';
+$string['erroraisyllabustextempty'] = 'No se pudo extraer texto legible del sílabo cargado. Por favor sube un PDF con texto seleccionable, un archivo DOCX o TXT.';
+$string['erroraigenerationfailed'] = 'La IA de Moodle no pudo generar el diseño del curso: {$a}';
+$string['erroraiinvalidplan'] = 'La respuesta de la IA no tuvo un formato válido de estructura de curso. Por favor inténtalo nuevamente.';
+
 $string['privacy:metadata:local_coursedesignmauri'] = 'Almacena las definiciones de plantillas de curso creadas o modificadas por los usuarios.';
 $string['privacy:metadata:local_coursedesignmauri:usermodified'] = 'ID del usuario que creó o modificó la plantilla por última vez.';
 $string['privacy:metadata:local_coursedesignmauri:timecreated'] = 'Fecha de creación de la plantilla.';

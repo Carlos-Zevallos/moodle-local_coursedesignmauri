@@ -576,6 +576,156 @@ class template_manager {
     }
 
     /**
+     * Automatically designs the entire course from the uploaded syllabus using Moodle Core AI.
+     * Restricted to courses with at most 1 active teacher.
+     *
+     * @param stdClass $course Course record.
+     * @param array $options Submission options (syllabusdraftitemid, logos, etc.).
+     * @return array Summary of AI-created course items.
+     */
+    public static function apply_ai_course_from_syllabus(stdClass $course, array $options): array {
+        global $CFG, $DB;
+
+        if (count(self::get_course_teachers($course)) > 1) {
+            throw new moodle_exception('erroraimultiteacherblocked', 'local_coursedesignmauri');
+        }
+
+        if (!ai_course_builder::is_ai_available()) {
+            throw new moodle_exception('erroraiunavailable', 'local_coursedesignmauri');
+        }
+
+        require_once($CFG->dirroot . '/course/lib.php');
+        require_once($CFG->dirroot . '/course/modlib.php');
+        require_once($CFG->libdir . '/filelib.php');
+        require_once($CFG->libdir . '/resourcelib.php');
+
+        $syllabusdraftitemid = (int) ($options['syllabusdraftitemid'] ?? 0);
+        if (!self::draft_has_files($syllabusdraftitemid)) {
+            throw new moodle_exception('errorsyllabusrequired', 'local_coursedesignmauri');
+        }
+
+        $extracted = ai_course_builder::extract_syllabus_text_from_draft($syllabusdraftitemid);
+        $preferred = (string) ($options['structuretype'] ?? self::STRUCTURE_WEEKS);
+        $plan = ai_course_builder::generate_course_plan_from_syllabus($course, $extracted['text'], $preferred);
+
+        self::delete_course_layout($course->id);
+
+        $targetformat = $plan['format'];
+        $targetsections = count($plan['sections']);
+
+        if ($course->format !== $targetformat || (int) $course->newsitems !== 0) {
+            $courseupdate = clone $course;
+            $courseupdate->format = $targetformat;
+            $courseupdate->newsitems = 0;
+            update_course($courseupdate);
+            $course = get_course($course->id);
+        }
+
+        course_create_sections_if_missing($course, range(0, $targetsections));
+        $sections = $DB->get_records('course_sections', ['course' => $course->id], 'section ASC');
+        $sectionsbynum = [];
+        foreach ($sections as $sec) {
+            $sectionsbynum[(int) $sec->section] = $sec;
+        }
+
+        $modules = $DB->get_records_menu('modules', [], '', 'name, id');
+        $createdactivities = 0;
+
+        foreach (array_values($plan['sections']) as $idx => $secplan) {
+            $secnum = $idx + 1;
+            if (!isset($sectionsbynum[$secnum])) {
+                continue;
+            }
+            course_update_section($course, $sectionsbynum[$secnum], [
+                'name' => $secplan['name'],
+                'summary' => $secplan['summary'],
+                'summaryformat' => FORMAT_HTML,
+            ]);
+
+            foreach ($secplan['activities'] as $act) {
+                $cmid = ai_course_builder::create_section_activity($course, $secnum, $act, $modules);
+                if ($cmid) {
+                    $createdactivities++;
+                }
+            }
+        }
+
+        self::delete_trailing_empty_sections($course, $sections, $targetsections);
+
+        $welcometitle = $plan['welcome_title'];
+        $welcomeitemid = (int) ($options['welcomeitemid'] ?? 0);
+        [$welcomehtml, $welcomeitemid] = self::prepare_welcome_intro_with_logos(
+            $welcometitle,
+            $plan['welcome_html'],
+            $welcomeitemid,
+            (int) ($options['instlogodraftitemid'] ?? 0),
+            (int) ($options['schoollogodraftitemid'] ?? 0)
+        );
+
+        $syllabustitle = trim((string) (
+            $options['syllabustitle'] ?? get_string('defaultsyllabustitle', 'local_coursedesignmauri')
+        ));
+        if ($syllabustitle === '') {
+            $syllabustitle = get_string('defaultsyllabustitle', 'local_coursedesignmauri');
+        }
+        $syllabusintro = (string) ($options['syllabusintro'] ?? get_string('defaultsyllabusintro', 'local_coursedesignmauri'));
+        $existingaction = ($options['existingaction'] ?? 'update') === 'append' ? 'append' : 'update';
+
+        $existingnotice = null;
+        $existingwelcome = null;
+        $existingsyllabus = null;
+        if ($existingaction === 'update') {
+            $existingnotice = self::find_existing_ai_notice($course, 0);
+            [$existingwelcome, $existingsyllabus] = self::find_existing_section_items(
+                $course,
+                0,
+                $welcometitle,
+                $syllabustitle
+            );
+        }
+
+        $noticetitle = get_string('aiverificationnoticetitle', 'local_coursedesignmauri');
+        $noticehtml = ai_course_builder::build_verification_notice_html();
+        if ($existingnotice) {
+            self::update_welcome_label(
+                $course,
+                (int) $existingnotice->id,
+                (int) $existingnotice->instance,
+                $noticetitle,
+                $noticehtml,
+                FORMAT_HTML,
+                0
+            );
+            $noticecmid = (int) $existingnotice->id;
+        } else {
+            $noticecmid = self::create_welcome_label($course, $noticetitle, $noticehtml, FORMAT_HTML, 0, 0);
+        }
+
+        [$welcomecmid, , $syllabuscmid] = self::upsert_section_starter_items(
+            $course,
+            0,
+            $existingwelcome,
+            $existingsyllabus,
+            $welcometitle,
+            $welcomehtml,
+            FORMAT_HTML,
+            $welcomeitemid,
+            $syllabustitle,
+            $syllabusintro,
+            $syllabusdraftitemid
+        );
+
+        self::reorder_section_top_items($course->id, 0, $welcomecmid, $syllabuscmid, $noticecmid);
+        rebuild_course_cache($course->id, true);
+
+        return [
+            'format' => $targetformat,
+            'sections' => $targetsections,
+            'activities' => $createdactivities,
+        ];
+    }
+
+    /**
      * Applies a multi-teacher "Pestaña" (tabs) or "Mosaico" (tiles) layout where Section 0
      * holds the single Welcome announcement and single Syllabus, and each teacher gets
      * a main tab/tile with their name containing either 17 weeks (automatic) or N units (default 4).
@@ -928,6 +1078,33 @@ class template_manager {
         }
 
         return [$welcomecm, $syllabuscm];
+    }
+
+    /**
+     * Finds an existing AI verification notice label in the given section.
+     *
+     * @param stdClass $course Course record.
+     * @param int $sectionnum Section number.
+     * @return \cm_info|null
+     */
+    protected static function find_existing_ai_notice(stdClass $course, int $sectionnum = 0): ?\cm_info {
+        $modinfo = get_fast_modinfo($course);
+        $secitems = $modinfo->sections[$sectionnum] ?? [];
+
+        foreach ($secitems as $cmid) {
+            if (!isset($modinfo->cms[$cmid])) {
+                continue;
+            }
+            $cm = $modinfo->cms[$cmid];
+            if ($cm->deletioninprogress || $cm->modname !== 'label') {
+                continue;
+            }
+            if (strpos((string) $cm->content, ai_course_builder::AI_NOTICE_MARKER) !== false) {
+                return $cm;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -1489,19 +1666,21 @@ class template_manager {
     }
 
     /**
-     * Reorders a section so that welcome announcement is 1st and syllabus is 2nd.
+     * Reorders a section so that optional AI notice, welcome announcement, and syllabus appear at the top.
      *
      * @param int $courseid Course ID.
      * @param int $sectionnum Section number.
      * @param int $welcomecmid Welcome label course module ID.
      * @param int $syllabuscmid Syllabus resource course module ID.
+     * @param int $ainoticecmid Optional AI verification notice label ID.
      * @return void
      */
     protected static function reorder_section_top_items(
         int $courseid,
         int $sectionnum,
         int $welcomecmid,
-        int $syllabuscmid
+        int $syllabuscmid,
+        int $ainoticecmid = 0
     ): void {
         global $DB;
 
@@ -1510,9 +1689,12 @@ class template_manager {
             return;
         }
 
+        $top = $ainoticecmid > 0
+            ? [$ainoticecmid, $welcomecmid, $syllabuscmid]
+            : [$welcomecmid, $syllabuscmid];
         $current = array_filter(array_map('intval', explode(',', (string) $section->sequence)));
-        $others = array_values(array_diff($current, [$welcomecmid, $syllabuscmid]));
-        $neworder = array_merge([$welcomecmid, $syllabuscmid], $others);
+        $others = array_values(array_diff($current, $top));
+        $neworder = array_merge($top, $others);
 
         $DB->set_field('course_sections', 'sequence', implode(',', $neworder), ['id' => $section->id]);
     }

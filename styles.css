@@ -128,3 +128,13 @@
     flex-wrap: wrap;
     align-items: center;
 }
+
+.local-cdm-ai-verify-notice {
+    border-left: 4px solid #f0ad4e;
+    border-radius: 0.375rem;
+    font-size: 0.95rem;
+}
+
+.local-cdm-ai-btn {
+    font-weight: 600;
+}

@@ -4,7 +4,7 @@ A Moodle local plugin (`local_coursedesignmauri`) that enables teachers, course 
 
 ## Requirements
 
-- **Moodle**: 4.0 to 5.2 (`$plugin->requires = 2022041900`, `$plugin->supported = [400, 502]`)
+- **Moodle**: 4.0 to 5.3 (`$plugin->requires = 2022041900`, `$plugin->supported = [400, 503]`)
 - **PHP**: 8.0 or higher with `dom` extension enabled
 - **Optional**: `format_onetopic` (OneTopic course format) if you prefer native OneTopic tabs for multi-teacher courses; otherwise the built-in tabbed and tiled layouts work out of the box with core `topics` format.
 

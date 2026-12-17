@@ -298,6 +298,84 @@ define(['core/notification'], function(Notification) {
                 const sep = baseUrl.indexOf('?') === -1 ? '?' : '&';
                 window.location.href = baseUrl + sep + 'templateid=' + encodeURIComponent(select.value);
             });
+        },
+
+        /**
+         * Shows the "Crear curso con IA" button once a syllabus file is uploaded.
+         *
+         * @param {String} progressLabel Optional text shown while AI is generating the course
+         */
+        initAiSyllabusButton: function(progressLabel) {
+            const btnRow = document.getElementById('fitem_id_createwithai');
+            const hintRow = document.getElementById('fitem_id_aicoursehint');
+            const syllabusRow = document.getElementById('fitem_id_syllabusfile');
+            if (!btnRow || !syllabusRow) {
+                return;
+            }
+
+            const hasUploadedSyllabus = function() {
+                const files = syllabusRow.querySelectorAll('.fp-file');
+                if (files && files.length > 0) {
+                    return true;
+                }
+                const fm = syllabusRow.querySelector('.filemanager');
+                if (fm && !fm.classList.contains('fm-empty') && !fm.classList.contains('fm-updating')) {
+                    const content = fm.querySelector('.fp-content');
+                    return Boolean(content && content.querySelector('.fp-filename'));
+                }
+                return false;
+            };
+
+            const syncVisibility = function() {
+                const visible = hasUploadedSyllabus();
+                btnRow.style.display = visible ? '' : 'none';
+                if (hintRow) {
+                    hintRow.style.display = visible ? '' : 'none';
+                }
+            };
+
+            syncVisibility();
+
+            if (typeof window.MutationObserver !== 'undefined') {
+                const observer = new window.MutationObserver(function() {
+                    syncVisibility();
+                });
+                observer.observe(syllabusRow, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ['class']
+                });
+            }
+
+            syllabusRow.addEventListener('change', syncVisibility);
+
+            const submitBtn = document.getElementById('id_createwithai');
+            if (submitBtn && submitBtn.form && progressLabel) {
+                const parentForm = submitBtn.form;
+                let aiClicked = false;
+                submitBtn.addEventListener('click', function() {
+                    aiClicked = true;
+                });
+                const regularBtn = document.getElementById('id_submitbutton');
+                if (regularBtn) {
+                    regularBtn.addEventListener('click', function() {
+                        aiClicked = false;
+                    });
+                }
+                parentForm.addEventListener('submit', function() {
+                    if (!aiClicked) {
+                        return;
+                    }
+                    const hidden = document.createElement('input');
+                    hidden.type = 'hidden';
+                    hidden.name = 'createwithai';
+                    hidden.value = '1';
+                    parentForm.appendChild(hidden);
+                    submitBtn.value = progressLabel;
+                    submitBtn.disabled = true;
+                });
+            }
         }
     };
 });

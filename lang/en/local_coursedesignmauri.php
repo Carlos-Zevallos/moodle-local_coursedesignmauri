@@ -153,6 +153,19 @@ $string['appliedweeksmsg'] = '{$a} weeks of classes';
 $string['appliedunitsmsg'] = '{$a} units';
 $string['templateappliedsuccess'] = 'Template applied successfully: created {$a}, the editable welcome announcement, and the Syllabus resource.';
 
+$string['aicoursebuilderlabel'] = 'Moodle AI course generator';
+$string['aicoursebuilderdesc'] = 'An integrated Moodle AI provider was detected. Click the button below to automatically design the entire course (sections, summaries, study guides, and activities) based on your uploaded Syllabus.';
+$string['createcoursewithai'] = 'Create course with AI';
+$string['aicreatingprogress'] = 'Designing course with AI from syllabus...';
+$string['aiverificationnoticetitle'] = 'Teacher review notice';
+$string['aiverificationnotice'] = 'Dear teacher, you must verify the course content and update the information.';
+$string['aicoursecreatedsuccess'] = 'Course automatically designed with AI from the syllabus: {$a->sections} sections and {$a->activities} activities created.';
+$string['erroraiunavailable'] = 'No active Moodle AI provider supporting text generation is configured on this site.';
+$string['erroraimultiteacherblocked'] = 'AI course creation is only available when the course has at most 1 active teacher.';
+$string['erroraisyllabustextempty'] = 'Could not extract readable text from the uploaded syllabus. Please upload a text-selectable PDF, DOCX, or TXT file.';
+$string['erroraigenerationfailed'] = 'Moodle AI failed to generate the course design: {$a}';
+$string['erroraiinvalidplan'] = 'The AI response could not be parsed into a valid course structure. Please try again.';
+
 $string['privacy:metadata:local_coursedesignmauri'] = 'Stores course template definitions created or modified by users.';
 $string['privacy:metadata:local_coursedesignmauri:usermodified'] = 'The ID of the user who last created or modified the template.';
 $string['privacy:metadata:local_coursedesignmauri:timecreated'] = 'The timestamp when the template was created.';
