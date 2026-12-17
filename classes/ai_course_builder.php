@@ -1091,12 +1091,22 @@ class ai_course_builder {
             if ($currentweek !== null) {
                 if (preg_match($unitendpat, $line)) {
                     if (stripos($line, 'PRODUCTOS') !== false) {
-                        $prod = trim((string) preg_replace('/^.*?(?:PRODUCTOS|EVIDENCIAS)\)?\s*[:\-]?\s*/iu', '', $line));
+                        $prod = trim((string) preg_replace(
+                            '/^.*?(?:PRODUCTOS|EVIDENCIAS)\)?\s*[:\-]?\s*/iu',
+                            '',
+                            $line
+                        ));
+                        $prod = trim((string) preg_replace('/^\(?EVIDENCIAS?\)?\s*[:\-]?\s*/iu', '', $prod));
                         if ($prod !== '') {
-                            $currentweek['product'] = $prod;
+                            $currentweek['product'] = self::trim_dangling_spanish_stopword($prod);
+                        }
+                    } else if (stripos($line, 'BIBLIOGRAF') !== false) {
+                        $bibpat = '/^.*?BIBLIOGRAF[IÍ]A(?:\s+DE\s+LA\s+UNIDAD)?\s*[:\-]?\s*/iu';
+                        $bib = trim((string) preg_replace($bibpat, '', $line));
+                        if ($bib !== '') {
+                            $currentweek['bibliography'] = $bib;
                         }
                     }
-                    $currentweek['lines'][] = $line;
                 } else if (stripos($line, 'RECURSOS') === 0) {
                     $currentweek['resources'] = $line;
                 } else {
@@ -1131,20 +1141,32 @@ class ai_course_builder {
             $strategylines = [];
             foreach ($rawlines as $rl) {
                 $cleanrl = trim((string) preg_replace('/\b\d+\s*(?:HT|HP|H\.?)\b/iu', '', $rl));
-                if ($cleanrl === '') {
+                if ($cleanrl === '' || preg_match('/^(?:PARCIAL|FINAL)$/iu', $cleanrl)) {
                     continue;
                 }
                 if (preg_match($stratpat, $cleanrl)) {
                     $strategylines[] = $cleanrl;
-                } else if (!preg_match('/^(?:PRODUCTOS|INVESTIGACI[OÓ]N|RESPONSABILIDAD|BIBLIOGRAF|RECURSOS)\b/iu', $cleanrl)) {
+                } else if (!preg_match('/^(?:PRODUCTOS|INVESTIGACI[OÓ]N|RESPONSABILIDAD|BIBLIOGRAF|RECURSOS)/iu', $cleanrl)) {
                     $contentlines[] = $cleanrl;
                 }
             }
 
-            $firsttopic = !empty($contentlines) ? $contentlines[0] : ($strategylines[0] ?? ($rawlines[0] ?? ''));
-            $title = self::trim_dangling_spanish_stopword(
-                core_text::substr(trim((string) preg_replace('/\b\d+\s*(?:HT|HP|H\.?)\b/iu', '', $firsttopic)), 0, 140)
-            );
+            $firsttopic = '';
+            foreach ($contentlines as $cl) {
+                if (core_text::strlen($cl) >= 12) {
+                    $firsttopic = $cl;
+                    break;
+                }
+            }
+            if ($firsttopic === '') {
+                $firsttopic = !empty($contentlines) ? $contentlines[0] : ($strategylines[0] ?? ($rawlines[0] ?? ''));
+            }
+            $firstclean = trim((string) preg_replace('/\b\d+\s*(?:HT|HP|H\.?)\b/iu', '', $firsttopic));
+            $sentparts = preg_split('/\s*[.;]\s+/', $firstclean);
+            if (!empty($sentparts[0]) && core_text::strlen($sentparts[0]) >= 18 && core_text::strlen($sentparts[0]) <= 120) {
+                $firstclean = trim($sentparts[0]);
+            }
+            $title = self::safe_truncate_words($firstclean, 120);
             $strategy = !empty($strategylines) ? implode(' ', array_slice($strategylines, 0, 2)) : '';
             $orderedtopics = !empty($contentlines) ? array_merge($contentlines, $strategylines) : $rawlines;
 
@@ -1483,7 +1505,7 @@ class ai_course_builder {
         if (!empty($clean)) {
             $html .= '<ul>';
             foreach (array_slice($clean, 0, 8) as $t) {
-                $html .= '<li>' . s(core_text::substr($t, 0, 220)) . '</li>';
+                $html .= '<li>' . s(self::safe_truncate_words($t, 360)) . '</li>';
             }
             $html .= '</ul>';
         }
@@ -1555,6 +1577,44 @@ class ai_course_builder {
     }
 
     /**
+     * Truncates text strictly at a complete word boundary and trims trailing dangling stopwords.
+     *
+     * @param string $text Input text.
+     * @param int $maxlen Maximum length.
+     * @return string
+     */
+    protected static function safe_truncate_words(string $text, int $maxlen): string {
+        $text = trim((string) preg_replace('/\s{2,}/', ' ', $text));
+        if (core_text::strlen($text) <= $maxlen) {
+            return self::trim_dangling_spanish_stopword($text);
+        }
+        $cut = core_text::substr($text, 0, $maxlen);
+        $nextchar = core_text::substr($text, $maxlen, 1);
+        if ($nextchar !== '' && !preg_match('/^[\s.,;:!?)]/u', $nextchar)) {
+            $lastspace = core_text::strrpos($cut, ' ');
+            if ($lastspace !== false && $lastspace >= (int) ($maxlen * 0.45)) {
+                $cut = core_text::substr($cut, 0, $lastspace);
+            }
+        }
+        return self::trim_dangling_spanish_stopword($cut);
+    }
+
+    /**
+     * Formats prepositions cleanly in Spanish (e.g. "a" + "el ámbito" -> "al ámbito").
+     *
+     * @param string $prep Preposition ('a' or 'en').
+     * @param string $phrase Target noun phrase.
+     * @return string
+     */
+    protected static function format_spanish_domain_clause(string $prep, string $phrase): string {
+        $phrase = trim($phrase);
+        if ($prep === 'a' && stripos($phrase, 'el ') === 0) {
+            return 'al ' . substr($phrase, 3);
+        }
+        return $prep . ' ' . $phrase;
+    }
+
+    /**
      * Derives a concise, complete topic title (without week/unit prefixes or redundant type labels).
      *
      * @param string $secname Section title.
@@ -1582,7 +1642,7 @@ class ai_course_builder {
                 continue;
             }
             $skippat = '/^(?:Presentaci[oó]n\s+del\s+S[IÍ]LABO|Exposici[oó]n\s+dialogada|'
-                . 'A\s+partir\s+de|Los\s+estudiantes|PRODUCTOS|BIBLIOGRAF|RECURSOS)\b/iu';
+                . 'A\s+partir\s+de|Los\s+estudiantes|PRODUCTOS|BIBLIOGRAF|RECURSOS)/iu';
             if (preg_match($skippat, $cleanb)) {
                 continue;
             }
@@ -1592,26 +1652,29 @@ class ai_course_builder {
 
         foreach ($candidates as $cand) {
             if ($cand !== '' && !preg_match('/^Presentaci[oó]n\s+del\s+S[IÍ]LABO/iu', $cand)) {
-                $parts = preg_split('/\s*[.;]\s*/', $cand);
+                $parts = preg_split('/\s*[.;:]\s+/', $cand);
                 $first = trim((string) ($parts[0] ?? ''));
-                if ($first !== '' && core_text::strlen($first) >= 10) {
-                    $chosen = $first;
+                $chosen = ($first !== '' && core_text::strlen($first) >= 14) ? $first : $cand;
+                if (core_text::strlen($chosen) > 90) {
+                    $subparts = preg_split('/\s*,\s+/', $chosen);
+                    if (!empty($subparts[0]) && core_text::strlen($subparts[0]) >= 20 && core_text::strlen($subparts[0]) <= 90) {
+                        $chosen = trim($subparts[0]);
+                    } else {
+                        $chosen = self::safe_truncate_words($chosen, 90);
+                    }
                 } else {
-                    $chosen = $cand;
-                }
-                if (core_text::strlen($chosen) > 95) {
-                    $chosen = self::trim_dangling_spanish_stopword(core_text::substr($chosen, 0, 95));
+                    $chosen = self::trim_dangling_spanish_stopword($chosen);
                 }
                 return core_text::strtoupper(core_text::substr($chosen, 0, 1)) . core_text::substr($chosen, 1);
             }
         }
 
-        $fallback = $stripper($secname);
-        return $fallback !== '' ? $fallback : core_text::substr($secname, 0, 95);
+        $fallback = self::safe_truncate_words($stripper($secname), 90);
+        return $fallback !== '' ? $fallback : self::safe_truncate_words($secname, 90);
     }
 
     /**
-     * Joins up to 3 concrete, complete syllabus concepts into a natural Spanish clause.
+     * Joins up to 2 concrete, complete syllabus concepts without mid-word truncation.
      *
      * @param string[] $cleanbullets Cleaned syllabus lines.
      * @param string $fallback Fallback topic phrase.
@@ -1625,10 +1688,10 @@ class ai_course_builder {
             if (core_text::strlen($t) < 8) {
                 continue;
             }
-            if (preg_match('/^(?:Presentaci[oó]n\s+del\s+S[IÍ]LABO|PRODUCTOS|BIBLIOGRAF|RECURSOS)\b/iu', $t)) {
+            if (preg_match('/^(?:Presentaci[oó]n\s+del\s+S[IÍ]LABO|PRODUCTOS|BIBLIOGRAF|RECURSOS)/iu', $t)) {
                 continue;
             }
-            $t = self::trim_dangling_spanish_stopword(core_text::substr($t, 0, 140));
+            $t = self::safe_truncate_words($t, 240);
             if ($t !== '') {
                 $items[] = $t;
             }
@@ -1754,6 +1817,7 @@ class ai_course_builder {
         // 3. Topic-specific Forum activity with complete sentences and structured participation instructions.
         $joined = core_text::strtolower($strategy . ' ' . $resourcesnote . ' ' . implode(' ', $cleanbullets));
         $wantsforum = $isunitstart
+            || $isunitend
             || strpos($joined, 'foro') !== false
             || strpos($joined, 'debate') !== false
             || strpos($joined, 'dialogada') !== false
@@ -1773,7 +1837,8 @@ class ai_course_builder {
             $forumintro = '<p style="text-align: justify;">'
                 . 'Bienvenidos al foro de debate de la <strong>' . s($sectionlabel) . '</strong>: '
                 . s($concisetopic) . '. Este espacio está destinado al análisis reflexivo y a la discusión '
-                . 'argumentada sobre <strong>' . s($conceptsclause) . '</strong> en ' . s($domainphrase) . '.'
+                . 'argumentada sobre <strong>' . s($conceptsclause) . '</strong> '
+                . s(self::format_spanish_domain_clause('en', $domainphrase)) . '.'
                 . '</p>'
                 . '<p class="mb-1"><strong>Instrucciones de participación:</strong></p>'
                 . '<ul>'
@@ -1786,7 +1851,7 @@ class ai_course_builder {
 
             $activities[] = [
                 'type' => 'forum',
-                'name' => core_text::substr($forumtitle, 0, 240),
+                'name' => self::safe_truncate_words($forumtitle, 240),
                 'intro' => $forumintro,
                 'content' => '',
             ];
@@ -1805,17 +1870,20 @@ class ai_course_builder {
             || strpos($joined, 'informe') !== false
             || strpos($joined, 'investigaci') !== false;
         if ($wantstask) {
-            $cleanprod = self::trim_dangling_spanish_stopword(core_text::substr(trim($product), 0, 110));
+            $cleanprod = trim((string) preg_replace('/^\(?EVIDENCIAS?\)?\s*[:\-]?\s*/iu', '', trim($product)));
+            $cleanprod = self::safe_truncate_words($cleanprod, 120);
             $iseval = (strpos($joined, 'examen') !== false
                 || strpos($joined, 'evaluaci') !== false
                 || strpos($joined, 'prueba') !== false);
             $istaller = (!$iseval && strpos($joined, 'taller') !== false);
+            $domainto = self::format_spanish_domain_clause('a', $domainphrase);
+            $domainin = self::format_spanish_domain_clause('en', $domainphrase);
 
             if ($iseval) {
                 $tasktitle = 'Evaluación práctica: ' . $concisetopic;
                 $tasklead = 'En esta evaluación práctica correspondiente a la <strong>' . s($sectionlabel)
                     . '</strong> demostrarás el dominio de los aprendizajes sobre <strong>'
-                    . s($conceptsclause) . '</strong> aplicados a ' . s($domainphrase) . '.';
+                    . s($conceptsclause) . '</strong> aplicados ' . s($domainto) . '.';
             } else if ($istaller) {
                 $tasktitle = 'Taller práctico: ' . $concisetopic;
                 $taskgoal = ($isunitend && $cleanprod !== '')
@@ -1823,7 +1891,7 @@ class ai_course_builder {
                     : 'desarrollar los ejercicios aplicados y analizar los resultados obtenidos';
                 $tasklead = 'En este taller práctico correspondiente a la <strong>' . s($sectionlabel)
                     . '</strong> aplicarás los conocimientos sobre <strong>' . s($conceptsclause)
-                    . '</strong> para ' . s($taskgoal) . ' en ' . s($domainphrase) . '.';
+                    . '</strong> para ' . s($taskgoal) . ' ' . s($domainin) . '.';
             } else {
                 $tasktitle = 'Práctica aplicada: ' . $concisetopic;
                 $taskgoal = ($isunitend && $cleanprod !== '')
@@ -1831,7 +1899,7 @@ class ai_course_builder {
                     : 'resolver los casos y ejercicios planteados según los contenidos de la sesión';
                 $tasklead = 'En esta actividad práctica correspondiente a la <strong>' . s($sectionlabel)
                     . '</strong> trabajarás con los fundamentos de <strong>' . s($conceptsclause)
-                    . '</strong> para ' . s($taskgoal) . ' en ' . s($domainphrase) . '.';
+                    . '</strong> para ' . s($taskgoal) . ' ' . s($domainin) . '.';
             }
 
             $taskintro = '<p style="text-align: justify;">' . $tasklead . '</p>';
@@ -1861,7 +1929,7 @@ class ai_course_builder {
 
             $activities[] = [
                 'type' => 'assign',
-                'name' => core_text::substr($tasktitle, 0, 240),
+                'name' => self::safe_truncate_words($tasktitle, 240),
                 'intro' => $taskintro,
                 'content' => '',
             ];

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.1 (2026-12-17)
+- Added `safe_truncate_words()` and complete-clause truncation across weekly titles, section summaries, topic clauses, and activity names so words are never chopped mid-syllable.
+- Filtered `BIBLIOGRAFÍA DE LA UNIDAD`, `PARCIAL` fragments, and `(EVIDENCIAS):` prefixes cleanly out of weekly titles and product labels, and contracted `"a el ámbito"` to `"al ámbito"`.
+- Included closing reflection/case forums on unit-end sections (`$isunitend`) so legacy unit-end forums update in place with complete instructions.
+
 ## 1.7.0 (2026-12-17)
 - Rebuilt PDF coordinate text extraction in `ai_course_builder::parse_pdf_text_operators()` using advance-width gap calculation, `-450` `TJ` kerning threshold, same-column cell wrapping merge, and Spanish word-split cleanup (`identificación`, `organización`, `muestreo`, `redacción`).
 - Fixed Welcome banner (`Bienvenidos al curso`) so only the justified Sumilla extract (with zero trailing `III.` / `COMPETENCIAS` leak and no extra course title line inside the body) plus the auto-detected `Docente:` footer are shown.
