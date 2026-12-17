@@ -39,5 +39,9 @@ function xmldb_local_coursedesignmauri_upgrade(int $oldversion): bool {
         \local_coursedesignmauri\template_manager::cleanup_legacy_notice_labels();
         upgrade_plugin_savepoint(true, 2026121706, 'local', 'coursedesignmauri');
     }
+    if ($oldversion < 2026121710) {
+        \local_coursedesignmauri\template_manager::convert_fixed_logos_to_editable();
+        upgrade_plugin_savepoint(true, 2026121710, 'local', 'coursedesignmauri');
+    }
     return true;
 }

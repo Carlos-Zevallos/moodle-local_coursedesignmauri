@@ -80,11 +80,9 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
 
             const boxes = row.querySelectorAll('.local-cdm-logo-box');
             for (let j = 0; j < boxes.length; j++) {
-                const isRight = boxes[j].classList.contains('local-cdm-logo-right')
-                    || boxes[j].getAttribute('data-slot') === 'school';
                 boxes[j].style.boxSizing = 'border-box';
-                boxes[j].style.width = isRight ? '240px' : '210px';
-                boxes[j].style.maxWidth = isRight ? '48%' : '46%';
+                boxes[j].style.width = '240px';
+                boxes[j].style.maxWidth = '48%';
                 boxes[j].style.height = '120px';
                 boxes[j].style.display = 'flex';
                 boxes[j].style.alignItems = 'center';

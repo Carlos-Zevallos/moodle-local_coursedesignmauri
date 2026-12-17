@@ -24,8 +24,8 @@
 
 .local-cdm-logo-box {
     box-sizing: border-box;
-    width: 210px;
-    max-width: 46%;
+    width: 240px;
+    max-width: 48%;
     height: 120px;
     background: #ffffff;
     border: 2px dashed #6c9bd2;
@@ -38,11 +38,6 @@
     flex: 0 0 auto;
     text-align: center;
     transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.local-cdm-logo-box.local-cdm-logo-right {
-    width: 240px;
-    max-width: 48%;
 }
 
 .local-cdm-logo-box.local-cdm-logo-editable {

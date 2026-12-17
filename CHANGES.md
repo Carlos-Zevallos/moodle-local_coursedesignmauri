@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.3 (2026-12-17)
+- Removed bundled predetermined institutional logo so both logo boxes (`institutional` and `school`, `240px × 120px` symmetric) are open drag-and-drop / upload areas for any institution.
+- Added `template_manager::convert_fixed_logos_to_editable()` in `db/upgrade.php` (`2026121710`) to convert any legacy fixed institutional logo slots into editable drag-and-drop dropzones.
+
 ## 1.7.2 (2026-12-17)
 - Automatically populate the Welcome banner body with the justified Syllabus Sumilla extract (when using the default template welcome) and append an auto-detected teacher footer listing all enrolled course teachers (`Docente:` for 1, `Docentes:` for multi-teacher courses such as 3+ teachers) across both single-teacher and multi-teacher (`Pestañas` / `Mosaico`) template modes.
 - Enlarged logo containers (`210px` left / `240px` right, `box-sizing: border-box`) and switched logo image CSS to `max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain;` so wide school logos scale cleanly inside the box without ever clipping.

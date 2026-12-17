@@ -200,7 +200,7 @@ class template_manager {
         return '<div class="' . self::WELCOME_MARKER . ' alert alert-info p-4">'
             . '<div class="local-cdm-welcome-row d-flex justify-content-between align-items-center mb-3" style="gap: 1rem;">'
             . '<div class="local-cdm-logo-box local-cdm-logo-left" data-slot="institutional" '
-            . 'style="box-sizing: border-box; width: 210px; max-width: 46%; height: 120px; background: #ffffff; '
+            . 'style="box-sizing: border-box; width: 240px; max-width: 48%; height: 120px; background: #ffffff; '
             . 'border: 2px dashed #6c9bd2; border-radius: 8px; padding: 8px; display: flex; align-items: center; '
             . 'justify-content: center; overflow: hidden; flex: 0 0 auto; text-align: center;">'
             . $instslot
@@ -2182,6 +2182,60 @@ class template_manager {
                     }
                     set_config('ainotice_pending_' . (int) $lbl->course, (string) time(), 'local_coursedesignmauri');
                 }
+            }
+        } catch (\Throwable $e) {
+            // Ignore cleanly during upgrade edge cases.
+        }
+    }
+
+    /**
+     * Converts any legacy fixed institutional logo boxes (data-fixed-logo="institutional" or
+     * bundled pix/logo_institucional.png) into empty editable drag-and-drop logo slots.
+     *
+     * @return void
+     */
+    public static function convert_fixed_logos_to_editable(): void {
+        global $CFG, $DB;
+
+        require_once($CFG->libdir . '/modinfolib.php');
+        try {
+            $like1 = $DB->sql_like('intro', ':marker1');
+            $like2 = $DB->sql_like('intro', ':marker2');
+            $labels = $DB->get_records_select(
+                'label',
+                "{$like1} OR {$like2}",
+                [
+                    'marker1' => '%data-fixed-logo%',
+                    'marker2' => '%logo_institucional.png%',
+                ]
+            );
+            $emptyinst = self::build_logo_slot_html('institutional', null);
+            $replacementbox = '<div class="local-cdm-logo-box local-cdm-logo-left" data-slot="institutional" '
+                . 'style="box-sizing: border-box; width: 240px; max-width: 48%; height: 120px; background: #ffffff; '
+                . 'border: 2px dashed #6c9bd2; border-radius: 8px; padding: 8px; display: flex; align-items: center; '
+                . 'justify-content: center; overflow: hidden; flex: 0 0 auto; text-align: center;">'
+                . $emptyinst
+                . '</div>';
+
+            $touchedcourses = [];
+            foreach ($labels as $lbl) {
+                $updated = (string) preg_replace(
+                    '/<div[^>]*local-cdm-logo-left[^>]*>.*?<\/div>/is',
+                    $replacementbox,
+                    (string) $lbl->intro,
+                    1
+                );
+                if ($updated !== (string) $lbl->intro) {
+                    $DB->update_record('label', (object) [
+                        'id' => $lbl->id,
+                        'intro' => $updated,
+                        'timemodified' => time(),
+                    ]);
+                    $touchedcourses[(int) $lbl->course] = true;
+                }
+            }
+            foreach (array_keys($touchedcourses) as $cid) {
+                rebuild_course_cache($cid, true);
             }
         } catch (\Throwable $e) {
             // Ignore cleanly during upgrade edge cases.
