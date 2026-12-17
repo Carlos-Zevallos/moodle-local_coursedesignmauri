@@ -441,6 +441,9 @@ class template_manager {
         require_once($CFG->dirroot . '/course/modlib.php');
         require_once($CFG->libdir . '/filelib.php');
         require_once($CFG->libdir . '/resourcelib.php');
+        if (class_exists('\core_php_time_limit')) {
+            \core_php_time_limit::raise(180);
+        }
 
         $structuretype = (string) ($options['structuretype'] ?? self::STRUCTURE_WEEKS);
         $allowedtypes = [self::STRUCTURE_WEEKS, self::STRUCTURE_UNITS, self::STRUCTURE_TABS, self::STRUCTURE_TILES];
@@ -599,6 +602,9 @@ class template_manager {
         require_once($CFG->dirroot . '/course/modlib.php');
         require_once($CFG->libdir . '/filelib.php');
         require_once($CFG->libdir . '/resourcelib.php');
+        if (class_exists('\core_php_time_limit')) {
+            \core_php_time_limit::raise(180);
+        }
 
         $syllabusdraftitemid = (int) ($options['syllabusdraftitemid'] ?? 0);
         if (!self::draft_has_files($syllabusdraftitemid)) {
@@ -646,22 +652,19 @@ class template_manager {
                 'summaryformat' => FORMAT_HTML,
             ]);
 
-            if ($engine === 'yachai') {
+            foreach ((array) ($secplan['activities'] ?? []) as $act) {
+                $cmid = ai_course_builder::create_section_activity($course, $secnum, $act, $modules);
+                if ($cmid) {
+                    $createdactivities++;
+                }
+            }
+
+            if ($engine === 'yachai' && !empty($secplan['enrich_with_yachai']) && count($jobs) < 4) {
                 $jobs[] = [
                     'sectionnum' => $secnum,
                     'sectionname' => $secplan['name'],
                     'prompt' => $secplan['prompt'],
-                    'fallbackname' => $secplan['fallbackname'],
-                    'fallbackintro' => $secplan['fallbackintro'],
-                    'fallbackcontent' => $secplan['fallbackcontent'],
                 ];
-            } else {
-                foreach ($secplan['activities'] as $act) {
-                    $cmid = ai_course_builder::create_section_activity($course, $secnum, $act, $modules);
-                    if ($cmid) {
-                        $createdactivities++;
-                    }
-                }
             }
         }
 
@@ -729,6 +732,31 @@ class template_manager {
             $syllabusintro,
             $syllabusdraftitemid
         );
+
+        if (!empty($plan['general_page'])) {
+            $gpage = $plan['general_page'];
+            $hasgeneralpage = false;
+            $modinfo = get_fast_modinfo($course);
+            foreach ($modinfo->sections[0] ?? [] as $gcmid) {
+                if (isset($modinfo->cms[$gcmid])
+                    && $modinfo->cms[$gcmid]->modname === 'page'
+                    && trim((string) $modinfo->cms[$gcmid]->name) === trim((string) $gpage['name'])) {
+                    $hasgeneralpage = true;
+                    break;
+                }
+            }
+            if (!$hasgeneralpage) {
+                $cmid = ai_course_builder::create_section_activity($course, 0, [
+                    'type' => 'page',
+                    'name' => $gpage['name'],
+                    'intro' => $gpage['intro'],
+                    'content' => $gpage['content'],
+                ], $modules);
+                if ($cmid) {
+                    $createdactivities++;
+                }
+            }
+        }
 
         self::reorder_section_top_items($course->id, 0, $welcomecmid, $syllabuscmid, $noticecmid);
         rebuild_course_cache($course->id, true);

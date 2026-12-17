@@ -163,6 +163,7 @@ if ($data = $mform->get_data()) {
                 ]))->out(false),
                 'fallbackUrl' => (new moodle_url('/local/coursedesignmauri/ai_fallback.php'))->out(false),
                 'courseUrl' => $courseurl->out(false),
+                'initialActivities' => (int) ($airesult['activities'] ?? 0),
                 'jobs' => $airesult['jobs'],
                 'noticeText' => get_string('aiverificationnotice', 'local_coursedesignmauri'),
                 'workingLabel' => get_string('yachaiworking', 'local_coursedesignmauri'),

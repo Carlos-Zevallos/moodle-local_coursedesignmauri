@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Moodle Core AI integration for designing complete courses from a syllabus.
+ * Moodle AI integration (Core AI + YachAI) and syllabus-to-course builder.
  *
  * @package    local_coursedesignmauri
  * @copyright  2026 Mauri Course Design
@@ -32,11 +32,14 @@ use moodle_exception;
 use stdClass;
 
 /**
- * Detects active Moodle AI engines (Core AI or YachAI) and builds courses from uploaded syllabi.
+ * Detects active Moodle AI engines (Core AI or YachAI) and builds complete courses from syllabi.
  */
 class ai_course_builder {
-    /** @var int Maximum syllabus characters sent to the AI model. */
-    public const MAX_SYLLABUS_CHARS = 18000;
+    /** @var int Maximum syllabus characters retained for parsing. */
+    public const MAX_SYLLABUS_CHARS = 120000;
+
+    /** @var int Maximum characters sent to a single Core AI prompt. */
+    public const MAX_AI_PROMPT_CHARS = 28000;
 
     /** @var string CSS marker class for the AI verification warning notice. */
     public const AI_NOTICE_MARKER = 'local-cdm-ai-verify-notice';
@@ -261,7 +264,7 @@ class ai_course_builder {
     }
 
     /**
-     * Extracts text from a PDF using pdftotext when configured, or pure-PHP stream parsing.
+     * Extracts text from a PDF using pdftotext when available, or baseline-aware PHP PDF stream parsing.
      *
      * @param string $filepath Local .pdf path.
      * @return string
@@ -294,7 +297,8 @@ class ai_course_builder {
             return '';
         }
 
-        $chunks = [];
+        $decompressed = [];
+        $cmap = [];
         if (preg_match_all('/stream\r?\n(.*?)\r?\nendstream/s', $raw, $matches)) {
             foreach ($matches[1] as $streamdata) {
                 $decoded = @gzuncompress($streamdata);
@@ -304,7 +308,17 @@ class ai_course_builder {
                 if ($decoded === false) {
                     $decoded = $streamdata;
                 }
-                $extracted = self::parse_pdf_text_operators($decoded);
+                if (strpos($decoded, 'beginbfchar') !== false || strpos($decoded, 'beginbfrange') !== false) {
+                    $cmap = self::parse_pdf_tounicode_cmap($decoded, $cmap);
+                }
+                $decompressed[] = $decoded;
+            }
+        }
+
+        $chunks = [];
+        foreach ($decompressed as $decoded) {
+            if (strpos($decoded, 'BT') !== false && (strpos($decoded, 'Tj') !== false || strpos($decoded, 'TJ') !== false)) {
+                $extracted = self::parse_pdf_text_operators($decoded, $cmap);
                 if ($extracted !== '') {
                     $chunks[] = $extracted;
                 }
@@ -315,44 +329,216 @@ class ai_course_builder {
     }
 
     /**
-     * Extracts literal strings from PDF BT..ET text blocks and Tj/TJ operators.
+     * Extracts glyph-to-UTF8 mappings from ToUnicode CMap PDF streams.
      *
-     * @param string $content Uncompressed PDF content stream.
-     * @return string
+     * @param string $content Decompressed CMap stream.
+     * @param array $cmap Existing map to merge into.
+     * @return array
      */
-    protected static function parse_pdf_text_operators(string $content): string {
-        if (strpos($content, 'Tj') === false && strpos($content, 'TJ') === false) {
-            return '';
-        }
-
-        $out = [];
-        if (!preg_match_all('/BT(.*?)ET/s', $content, $blocks)) {
-            return '';
-        }
-
-        foreach ($blocks[1] as $block) {
-            $line = '';
-            if (preg_match_all('/\(((?:\\\\.|[^\\\\()])*)\)\s*Tj|\[(.*?)\]\s*TJ/s', $block, $ops, PREG_SET_ORDER)) {
-                foreach ($ops as $op) {
-                    if (isset($op[1]) && $op[1] !== '') {
-                        $line .= self::unescape_pdf_string($op[1]) . ' ';
-                    } else if (isset($op[2]) && $op[2] !== '') {
-                        if (preg_match_all('/\(((?:\\\\.|[^\\\\()])*)\)/s', $op[2], $parts)) {
-                            foreach ($parts[1] as $part) {
-                                $line .= self::unescape_pdf_string($part);
-                            }
-                            $line .= ' ';
+    protected static function parse_pdf_tounicode_cmap(string $content, array $cmap): array {
+        if (preg_match_all('/beginbfchar(.*?)endbfchar/s', $content, $blocks)) {
+            foreach ($blocks[1] as $block) {
+                if (preg_match_all('/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/', $block, $pairs, PREG_SET_ORDER)) {
+                    foreach ($pairs as $pair) {
+                        $src = strtoupper($pair[1]);
+                        $dst = self::hex_utf16_to_utf8($pair[2]);
+                        if ($dst !== '') {
+                            $cmap[$src] = $dst;
                         }
                     }
                 }
             }
-            $line = trim($line);
-            if ($line !== '') {
-                $out[] = $line;
+        }
+
+        if (preg_match_all('/beginbfrange(.*?)endbfrange/s', $content, $rblocks)) {
+            foreach ($rblocks[1] as $block) {
+                $pat = '/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/';
+                if (preg_match_all($pat, $block, $ranges, PREG_SET_ORDER)) {
+                    foreach ($ranges as $r) {
+                        $start = hexdec($r[1]);
+                        $end = hexdec($r[2]);
+                        $target = hexdec($r[3]);
+                        $hexlen = strlen($r[1]);
+                        if (($end - $start) > 256) {
+                            continue;
+                        }
+                        for ($code = $start; $code <= $end; $code++) {
+                            $srchex = strtoupper(str_pad(dechex($code), $hexlen, '0', STR_PAD_LEFT));
+                            $dsthex = strtoupper(str_pad(dechex($target + ($code - $start)), 4, '0', STR_PAD_LEFT));
+                            $dst = self::hex_utf16_to_utf8($dsthex);
+                            if ($dst !== '') {
+                                $cmap[$srchex] = $dst;
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        return implode("\n", $out);
+        return $cmap;
+    }
+
+    /**
+     * Converts a UTF-16BE hex sequence to UTF-8.
+     *
+     * @param string $hex Hexadecimal bytes.
+     * @return string
+     */
+    protected static function hex_utf16_to_utf8(string $hex): string {
+        if (strlen($hex) % 2 !== 0) {
+            $hex = '0' . $hex;
+        }
+        $bin = @hex2bin($hex);
+        if ($bin === false || $bin === '') {
+            return '';
+        }
+        if (strlen($bin) >= 2) {
+            $utf = @mb_convert_encoding($bin, 'UTF-8', 'UTF-16BE');
+            return $utf !== false ? $utf : '';
+        }
+        return ord($bin) >= 32 ? $bin : '';
+    }
+
+    /**
+     * Reconstructs readable horizontal lines from PDF BT..ET blocks using text coordinates.
+     *
+     * @param string $content Uncompressed PDF content stream.
+     * @param array $cmap Optional ToUnicode CMap dictionary.
+     * @return string
+     */
+    protected static function parse_pdf_text_operators(string $content, array $cmap = []): string {
+        if (!preg_match_all('/BT(.*?)ET/s', $content, $blocks)) {
+            return '';
+        }
+
+        $lines = [];
+        $currentline = '';
+        $prevy = null;
+
+        $flushline = static function () use (&$lines, &$currentline): void {
+            $trimmed = trim((string) preg_replace('/\s{2,}/', ' ', $currentline));
+            if ($trimmed !== '') {
+                $lines[] = $trimmed;
+            }
+            $currentline = '';
+        };
+
+        $oppattern = '/'
+            . '([\-0-9.]+)\s+([\-0-9.]+)\s+([\-0-9.]+)\s+([\-0-9.]+)\s+([\-0-9.]+)\s+([\-0-9.]+)\s+Tm'
+            . '|([\-0-9.]+)\s+([\-0-9.]+)\s+T[dD]'
+            . '|\bT\*'
+            . '|\(((?:\\\\.|[^\\\\()])*)\)\s*[\'"]?Tj'
+            . '|<([0-9A-Fa-f]+)>\s*Tj'
+            . '|\[(.*?)\]\s*TJ'
+            . '/s';
+
+        foreach ($blocks[1] as $block) {
+            if (!preg_match_all($oppattern, $block, $ops, PREG_SET_ORDER)) {
+                continue;
+            }
+
+            foreach ($ops as $op) {
+                if (isset($op[6]) && $op[6] !== '') {
+                    $newy = (float) $op[6];
+                    if ($prevy !== null && abs($newy - $prevy) > 2.5) {
+                        $flushline();
+                    } else if ($currentline !== '' && !str_ends_with($currentline, ' ')) {
+                        $currentline .= ' ';
+                    }
+                    $prevy = $newy;
+                } else if (isset($op[8]) && $op[8] !== '') {
+                    $dy = (float) $op[8];
+                    if (abs($dy) > 2.0) {
+                        $flushline();
+                    } else if ($currentline !== '' && !str_ends_with($currentline, ' ')) {
+                        $currentline .= ' ';
+                    }
+                    if ($prevy !== null) {
+                        $prevy += $dy;
+                    }
+                } else if (strpos($op[0], 'T*') !== false) {
+                    $flushline();
+                } else if (isset($op[9]) && $op[9] !== '') {
+                    $currentline .= self::unescape_pdf_string($op[9]);
+                } else if (isset($op[10]) && $op[10] !== '') {
+                    $currentline .= self::decode_pdf_hex_string($op[10], $cmap);
+                } else if (isset($op[11]) && $op[11] !== '') {
+                    $currentline .= self::decode_pdf_tj_array($op[11], $cmap);
+                }
+            }
+        }
+
+        $flushline();
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Decodes a PDF TJ array containing literal strings, hex glyphs, and kerning numbers.
+     *
+     * @param string $inner Inner contents of [...] TJ.
+     * @param array $cmap ToUnicode CMap lookup.
+     * @return string
+     */
+    protected static function decode_pdf_tj_array(string $inner, array $cmap): string {
+        $buf = '';
+        $pattern = '/\(((?:\\\\.|[^\\\\()])*)\)|<([0-9A-Fa-f]+)>|(-?\d+(?:\.\d+)?)/s';
+        if (preg_match_all($pattern, $inner, $parts, PREG_SET_ORDER)) {
+            foreach ($parts as $p) {
+                if (isset($p[1]) && $p[1] !== '') {
+                    $buf .= self::unescape_pdf_string($p[1]);
+                } else if (isset($p[2]) && $p[2] !== '') {
+                    $buf .= self::decode_pdf_hex_string($p[2], $cmap);
+                } else if (isset($p[3]) && $p[3] !== '') {
+                    if ((float) $p[3] < -180 && $buf !== '' && !str_ends_with($buf, ' ')) {
+                        $buf .= ' ';
+                    }
+                }
+            }
+        }
+        return $buf;
+    }
+
+    /**
+     * Decodes a hexadecimal PDF string using CMap glyphs when present, or UTF-16BE / Latin fallback.
+     *
+     * @param string $hex Hex string inside <...>.
+     * @param array $cmap CMap dictionary.
+     * @return string
+     */
+    protected static function decode_pdf_hex_string(string $hex, array $cmap): string {
+        $hex = strtoupper(trim($hex));
+        if ($hex === '') {
+            return '';
+        }
+
+        if (!empty($cmap)) {
+            $samplekey = (string) array_key_first($cmap);
+            $steplen = max(2, strlen($samplekey));
+            if (strlen($hex) >= $steplen && strlen($hex) % $steplen === 0) {
+                $out = '';
+                $matched = 0;
+                $chunks = str_split($hex, $steplen);
+                foreach ($chunks as $code) {
+                    if (isset($cmap[$code])) {
+                        $out .= $cmap[$code];
+                        $matched++;
+                    }
+                }
+                if ($matched > 0) {
+                    return $out;
+                }
+            }
+        }
+
+        $bin = @hex2bin(strlen($hex) % 2 === 0 ? $hex : '0' . $hex);
+        if ($bin === false) {
+            return '';
+        }
+        if (strncmp($bin, "\xFE\xFF", 2) === 0) {
+            $utf = @mb_convert_encoding(substr($bin, 2), 'UTF-8', 'UTF-16BE');
+            return $utf !== false ? $utf : '';
+        }
+        return (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $bin);
     }
 
     /**
@@ -382,12 +568,127 @@ class ai_course_builder {
     }
 
     /**
-     * Queries Moodle Core AI to produce a complete course blueprint from the syllabus text.
+     * Parses syllabus text into a complete course blueprint including General metadata,
+     * Methodology/Evaluation/Bibliography page, all Weeks/Units, Study Guides, Forums, Tasks,
+     * and PowerPoint slide decks.
+     *
+     * @param stdClass $course Course record.
+     * @param string $syllabustext Extracted syllabus plain text.
+     * @param string $preferredformat Preferred fallback format ('weeks' or 'units').
+     * @return array Complete course blueprint.
+     */
+    public static function parse_syllabus_to_yachai_plan(
+        stdClass $course,
+        string $syllabustext,
+        string $preferredformat = template_manager::STRUCTURE_WEEKS
+    ): array {
+        $coursename = format_string($course->fullname);
+        $cleanlines = self::normalize_syllabus_lines($syllabustext);
+
+        $units = self::extract_syllabus_units($cleanlines);
+        $weeks = self::extract_syllabus_weeks($cleanlines, $units);
+        $metadata = self::extract_syllabus_metadata($cleanlines, $syllabustext, $coursename);
+
+        $useweeks = false;
+        if (count($weeks) >= 4) {
+            $chosen = $weeks;
+            $useweeks = true;
+        } else if (count($units) >= 2) {
+            $chosen = self::units_to_section_items($units);
+            $useweeks = false;
+        } else {
+            $chosen = self::build_fallback_syllabus_items($cleanlines, $preferredformat);
+            $useweeks = ($preferredformat === template_manager::STRUCTURE_WEEKS);
+        }
+
+        if (count($chosen) > 20) {
+            $chosen = array_slice($chosen, 0, 20);
+        }
+
+        $sections = [];
+        $unitcount = count($units);
+        $totalitems = count($chosen);
+
+        foreach (array_values($chosen) as $idx => $item) {
+            $secnum = $idx + 1;
+            $prefix = $useweeks
+                ? get_string('weeklabel', 'local_coursedesignmauri', $secnum)
+                : get_string('unitlabel', 'local_coursedesignmauri', $secnum);
+            $rawtopic = trim((string) ($item['title'] ?? ''));
+            $secname = ($rawtopic !== '' && stripos($rawtopic, 'semana') !== 0 && stripos($rawtopic, 'unidad') !== 0)
+                ? "{$prefix}: {$rawtopic}"
+                : ($rawtopic !== '' ? $rawtopic : $prefix);
+            $secname = core_text::substr($secname, 0, 240);
+
+            $unitinfo = (string) ($item['unit'] ?? '');
+            $unitproduct = (string) ($item['product'] ?? '');
+            $strategy = (string) ($item['strategy'] ?? '');
+            $topics = is_array($item['topics'] ?? null) ? $item['topics'] : [];
+            $biblio = (string) ($item['bibliography'] ?? $metadata['bibliography']);
+            $resourcesnote = (string) ($item['resources'] ?? '');
+
+            $summaryhtml = self::build_section_summary_html($unitinfo, $strategy, $topics, $unitproduct);
+            $activities = self::build_section_activities_plan(
+                $coursename,
+                $secnum,
+                $totalitems,
+                $secname,
+                $unitinfo,
+                $strategy,
+                $topics,
+                $unitproduct,
+                $resourcesnote,
+                $biblio,
+                $metadata,
+                $item['is_unit_start'] ?? ($secnum === 1),
+                $item['is_unit_end'] ?? ($secnum === $totalitems || ($unitcount > 0 && $secnum % 4 === 0))
+            );
+
+            $topicexcerpt = core_text::substr(implode("\n", array_slice($topics, 0, 12)), 0, 900);
+            $prompt = "Para el curso universitario \"{$coursename}\", diseña una actividad o recurso formativo "
+                . "sobre \"{$secname}\"" . ($unitinfo !== '' ? " ({$unitinfo})" : '') . ". "
+                . "Contenidos del sílabo: " . ($topicexcerpt !== '' ? $topicexcerpt : $secname) . ". "
+                . ($unitproduct !== '' ? "Producto o evidencia esperada: {$unitproduct}. " : '');
+
+            $sections[] = [
+                'name' => $secname,
+                'summary' => $summaryhtml,
+                'prompt' => $prompt,
+                'fallbackname' => get_string('aifallbackpagetitle', 'local_coursedesignmauri', $secname),
+                'fallbackintro' => $summaryhtml !== '' ? $summaryhtml : '<p>' . s($secname) . '</p>',
+                'fallbackcontent' => self::build_study_guide_html(
+                    $secname,
+                    $unitinfo,
+                    $strategy,
+                    $topics,
+                    $unitproduct,
+                    $biblio
+                ),
+                'activities' => $activities,
+                'enrich_with_yachai' => !empty($item['is_unit_start']),
+            ];
+        }
+
+        return [
+            'format' => $useweeks ? 'weeks' : 'topics',
+            'welcome_title' => get_string('defaultwelcometitle', 'local_coursedesignmauri'),
+            'welcome_html' => $metadata['welcome_html'],
+            'general_page' => [
+                'name' => get_string('aimethodologyevaltitle', 'local_coursedesignmauri'),
+                'intro' => '<p>' . s(get_string('aimethodologyevalintro', 'local_coursedesignmauri')) . '</p>',
+                'content' => $metadata['general_page_html'],
+            ],
+            'sections' => $sections,
+        ];
+    }
+
+    /**
+     * Queries Moodle Core AI to enrich a syllabus-parsed course blueprint when Core AI is configured.
      *
      * @param stdClass $course Course record.
      * @param string $syllabustext Extracted syllabus text.
      * @param string $preferredformat Fallback structure ('weeks' or 'units').
-     * @return array Normalized course blueprint.
+     * @return array Normalized complete course blueprint.
      */
     public static function generate_course_plan_from_syllabus(
         stdClass $course,
@@ -400,74 +701,42 @@ class ai_course_builder {
             throw new moodle_exception('erroraiunavailable', 'local_coursedesignmauri');
         }
 
+        // Always start from the full syllabus structure so every unit/week, PPT, forum and task is present.
+        $baseplan = self::parse_syllabus_to_yachai_plan($course, $syllabustext, $preferredformat);
+
         $context = context_course::instance($course->id);
         $coursename = format_string($course->fullname);
-        $defaultfmt = ($preferredformat === template_manager::STRUCTURE_UNITS) ? 'topics' : 'weeks';
+        $promptexcerpt = core_text::substr($syllabustext, 0, self::MAX_AI_PROMPT_CHARS);
 
         $prompt = "You are an expert Moodle instructional designer.\n"
-            . "Analyze the attached course syllabus for the course \"{$coursename}\" and design the complete Moodle course.\n"
-            . "Return ONLY valid raw JSON (no markdown fences, no commentary outside JSON) matching this schema:\n"
+            . "Review the syllabus for \"{$coursename}\" and return ONLY valid raw JSON (no markdown fences) "
+            . "improving the welcome message and providing concise academic enrichments per section:\n"
             . "{\n"
-            . "  \"format\": \"weeks\" or \"topics\" (use \"topics\" if the syllabus is organized in units/modules, "
-            . "otherwise \"{$defaultfmt}\"),\n"
-            . "  \"welcome_title\": \"Short welcome title in the syllabus language\",\n"
-            . "  \"welcome_html\": \"<p>Rich HTML welcome paragraph with course purpose, competencies, and study guidance.</p>\",\n"
+            . "  \"welcome_html\": \"<p>Rich HTML welcome paragraph grounded in the syllabus.</p>\",\n"
             . "  \"sections\": [\n"
-            . "    {\n"
-            . "      \"name\": \"Section title matching the syllabus week or unit (e.g. Semana 1: ... or Unidad 1: ...)\",\n"
-            . "      \"summary\": \"<p>Learning outcomes and syllabus topics for this section.</p>\",\n"
-            . "      \"activities\": [\n"
-            . "        {\n"
-            . "          \"type\": \"page\" | \"forum\" | \"assign\" | \"label\",\n"
-            . "          \"name\": \"Activity or resource title\",\n"
-            . "          \"intro\": \"<p>Clear student instructions grounded in the syllabus.</p>\",\n"
-            . "          \"content\": \"<h3>Topic overview</h3><p>Detailed study guide/content when type is page.</p>\"\n"
-            . "        }\n"
-            . "      ]\n"
-            . "    }\n"
+            . "    {\"index\": 1, \"summary\": \"<p>Concise HTML summary</p>\", "
+            . "\"bullets\": [\"Key point 1\", \"Key point 2\", \"Key point 3\"], "
+            . "\"forum_prompt\": \"Thoughtful discussion prompt\", "
+            . "\"task_instructions\": \"Practical task instructions\"}\n"
             . "  ]\n"
             . "}\n"
-            . "Rules:\n"
-            . "- Write everything in the same language as the syllabus.\n"
-            . "- Include between 2 and 20 sections faithfully following the syllabus units or weeks.\n"
-            . "- Include 2 to 3 relevant activities/resources per section (at least one \"page\" study guide with structured "
-            . "syllabus concepts, plus \"forum\" or \"assign\" where appropriate).\n"
-            . "- Ensure every JSON string is properly escaped.\n\n"
-            . "SYLLABUS CONTENT:\n"
-            . $syllabustext;
+            . "Write in the same language as the syllabus. Keep all " . count($baseplan['sections']) . " sections.\n\n"
+            . "SYLLABUS:\n" . $promptexcerpt;
 
         $manager = class_exists('\core\di')
             ? \core\di::get(\core_ai\manager::class)
             : new \core_ai\manager($DB);
-
-        $action = new \core_ai\aiactions\generate_text(
-            $context->id,
-            (int) $USER->id,
-            $prompt
-        );
+        $action = new \core_ai\aiactions\generate_text($context->id, (int) $USER->id, $prompt);
         $response = $manager->process_action($action);
 
         if (!$response->get_success()) {
-            throw new moodle_exception('erroraigenerationfailed', 'local_coursedesignmauri', '', $response->get_errormessage());
+            return $baseplan;
         }
 
         $responsedata = $response->get_response_data();
         $rawtext = trim((string) ($responsedata['generatedcontent'] ?? ''));
-
-        return self::parse_and_normalize_plan($rawtext, $defaultfmt);
-    }
-
-    /**
-     * Parses raw AI output into a validated and normalized course structure plan.
-     *
-     * @param string $rawtext Raw text returned by the AI provider.
-     * @param string $fallbackformat 'weeks' or 'topics'.
-     * @return array
-     */
-    protected static function parse_and_normalize_plan(string $rawtext, string $fallbackformat = 'weeks'): array {
-        $cleaned = preg_replace('/^```(?:json)?\s*|\s*```$/im', '', trim($rawtext));
+        $cleaned = preg_replace('/^```(?:json)?\s*|\s*```$/im', '', $rawtext);
         $decoded = json_decode((string) $cleaned, true);
-
         if (!is_array($decoded)) {
             $start = strpos((string) $cleaned, '{');
             $end = strrpos((string) $cleaned, '}');
@@ -476,100 +745,670 @@ class ai_course_builder {
             }
         }
 
-        if (!is_array($decoded) || empty($decoded['sections']) || !is_array($decoded['sections'])) {
-            throw new moodle_exception('erroraiinvalidplan', 'local_coursedesignmauri');
+        if (!is_array($decoded)) {
+            return $baseplan;
         }
 
-        $format = (($decoded['format'] ?? $fallbackformat) === 'topics') ? 'topics' : 'weeks';
-        $welcometitle = trim((string) ($decoded['welcome_title'] ?? get_string('defaultwelcometitle', 'local_coursedesignmauri')));
-        if ($welcometitle === '') {
-            $welcometitle = get_string('defaultwelcometitle', 'local_coursedesignmauri');
+        if (!empty($decoded['welcome_html'])) {
+            $baseplan['welcome_html'] = (string) $decoded['welcome_html'];
         }
-        $welcomehtml = trim((string) ($decoded['welcome_html'] ?? template_manager::get_default_welcome_html()));
-        if ($welcomehtml === '') {
-            $welcomehtml = template_manager::get_default_welcome_html();
+        if (!empty($decoded['sections']) && is_array($decoded['sections'])) {
+            foreach ($decoded['sections'] as $aisec) {
+                $idx = (int) ($aisec['index'] ?? 0) - 1;
+                if (!isset($baseplan['sections'][$idx])) {
+                    continue;
+                }
+                if (!empty($aisec['summary'])) {
+                    $baseplan['sections'][$idx]['summary'] .= '<p>' . s((string) $aisec['summary']) . '</p>';
+                }
+                if (!empty($aisec['bullets']) && is_array($aisec['bullets'])) {
+                    foreach ($baseplan['sections'][$idx]['activities'] as &$act) {
+                        if ($act['type'] === 'pptx' && !empty($act['slides'][2]['bullets'])) {
+                            $act['slides'][2]['bullets'] = array_values(array_map('strval', $aisec['bullets']));
+                        }
+                    }
+                    unset($act);
+                }
+                if (!empty($aisec['forum_prompt'])) {
+                    foreach ($baseplan['sections'][$idx]['activities'] as &$act) {
+                        if ($act['type'] === 'forum') {
+                            $act['intro'] = '<p>' . s((string) $aisec['forum_prompt']) . '</p>' . $act['intro'];
+                        }
+                    }
+                    unset($act);
+                }
+                if (!empty($aisec['task_instructions'])) {
+                    foreach ($baseplan['sections'][$idx]['activities'] as &$act) {
+                        if ($act['type'] === 'assign') {
+                            $act['intro'] = '<p>' . s((string) $aisec['task_instructions']) . '</p>' . $act['intro'];
+                        }
+                    }
+                    unset($act);
+                }
+            }
         }
 
-        $sections = [];
-        $allowedtypes = ['page', 'forum', 'assign', 'label'];
-        foreach ($decoded['sections'] as $sec) {
-            if (!is_array($sec)) {
+        return $baseplan;
+    }
+
+    /**
+     * Cleans extracted syllabus text lines, removing repetitive page footers/headers.
+     *
+     * @param string $syllabustext Raw extracted text.
+     * @return string[]
+     */
+    protected static function normalize_syllabus_lines(string $syllabustext): array {
+        $rawlines = preg_split("/\r\n|\r|\n/", $syllabustext) ?: [];
+        $clean = [];
+        foreach ($rawlines as $raw) {
+            $line = trim((string) preg_replace('/\s{2,}/', ' ', $raw));
+            if ($line === '') {
                 continue;
             }
-            $secname = trim((string) ($sec['name'] ?? ''));
-            if ($secname === '') {
+            $headerpat = '/^(?:P[aá]gina(?:\s+\d+\s*(?:de|\/)\s*\d+)?|S[IÍ]LABO\s+DE\s+CURSOS\s+POR\s+COMPETENCIAS)$/iu';
+            if (preg_match($headerpat, $line)) {
                 continue;
             }
-            $acts = [];
-            if (!empty($sec['activities']) && is_array($sec['activities'])) {
-                foreach ($sec['activities'] as $act) {
-                    if (!is_array($act)) {
-                        continue;
+            $clean[] = $line;
+        }
+        return $clean;
+    }
+
+    /**
+     * Extracts didactic units (UNIDAD DE APRENDIZAJE I..IV, etc.) and their metadata.
+     *
+     * @param string[] $lines Normalized syllabus lines.
+     * @return array<int, array>
+     */
+    protected static function extract_syllabus_units(array $lines): array {
+        $unitpattern = '/^(?:UNIDAD(?:\s+DID[AÁ]CTICA|\s+DE\s+APRENDIZAJE)?\s*'
+            . '(?:[IVXLCDM]+|\d+)|[IVXLCDM]+\.\s*UNIDAD\b|(?:PRIMERA|SEGUNDA|TERCERA|CUARTA|QUINTA|SEXTA)\s+UNIDAD|'
+            . 'M[OÓ]DULO\s+(?:[IVXLCDM]+|\d+)|UNIT\s+\d+)\b[:.\-\s]*(.*)$/iu';
+        $stoppattern = '/^(?:V+|VI+|VII+|VIII+|IX|X|XI|XII)\.\s*'
+            . '(?:METODOLOG|MATRIZ|EVALUACI|COMPETENCIAS\s+DOCENTES|PERFIL|PRODUCCI[OÓ]N|BIBLIOGRAF|ANEXOS)/iu';
+
+        $units = [];
+        $current = null;
+        foreach ($lines as $line) {
+            if ($current !== null && preg_match($stoppattern, $line)) {
+                $units[] = $current;
+                $current = null;
+                break;
+            }
+            if (preg_match($unitpattern, $line)) {
+                if ($current !== null) {
+                    $units[] = $current;
+                }
+                $current = [
+                    'title' => core_text::substr($line, 0, 220),
+                    'lines' => [],
+                    'product' => '',
+                    'bibliography' => '',
+                    'resources' => '',
+                ];
+                continue;
+            }
+            if ($current !== null) {
+                $current['lines'][] = $line;
+                if (stripos($line, 'PRODUCTOS') !== false || stripos($line, 'EVIDENCIAS') !== false) {
+                    $current['product'] = trim((string) preg_replace('/^.*?(?:PRODUCTOS|EVIDENCIAS)\)?\s*[:\-]?\s*/iu', '', $line));
+                }
+                if (stripos($line, 'RECURSOS:') !== false || stripos($line, 'RECURSOS ') === 0) {
+                    $current['resources'] = $line;
+                }
+                if (stripos($line, 'BIBLIOGRAF') !== false) {
+                    $current['bibliography'] = $line;
+                }
+            }
+        }
+        if ($current !== null) {
+            $units[] = $current;
+        }
+
+        return $units;
+    }
+
+    /**
+     * Extracts weekly rows (1° (1) ... 17° (17) or Semana 1 ... Semana 17) mapped to their parent Unit.
+     *
+     * @param string[] $lines Normalized syllabus lines.
+     * @param array $units Previously detected didactic units.
+     * @return array<int, array>
+     */
+    protected static function extract_syllabus_weeks(array $lines, array $units): array {
+        $unitpattern = '/^(?:UNIDAD(?:\s+DID[AÁ]CTICA|\s+DE\s+APRENDIZAJE)?\s*'
+            . '(?:[IVXLCDM]+|\d+)|[IVXLCDM]+\.\s*UNIDAD\b|M[OÓ]DULO\s+(?:[IVXLCDM]+|\d+))\b/iu';
+        $stoppattern = '/^(?:V+|VI+|VII+|VIII+|IX|X|XI|XII)\.\s*'
+            . '(?:METODOLOG|MATRIZ|EVALUACI|COMPETENCIAS\s+DOCENTES|PERFIL|PRODUCCI[OÓ]N|BIBLIOGRAF|ANEXOS)/iu';
+        $weekrowpat = '/^(?:(?:SEMANA|SESI[OÓ]N|WEEK)\s*(\d{1,2})\b|(\d{1,2})\s*[°º]\s*(?:\(\s*\d{1,2}\s*\))?)\s*[:.\-\s]*(.*)$/iu';
+        $unitendpat = '/^(?:PRODUCTOS\s*\(?\s*EVIDENCIAS|INVESTIGACI[OÓ]N\s+FORMATIVA|'
+            . 'RESPONSABILIDAD\s+SOCIAL|BIBLIOGRAF[IÍ]A\s+DE\s+LA\s+UNIDAD)/iu';
+
+        $weeksbynum = [];
+        $currentunit = '';
+        $currentweek = null;
+        $inplanning = false;
+
+        foreach ($lines as $line) {
+            if (preg_match('/^IV\.\s*PLANEACI[OÓ]N/iu', $line)) {
+                $inplanning = true;
+            }
+            if ($currentweek !== null && preg_match($stoppattern, $line)) {
+                $weeksbynum[$currentweek['weeknum']] = $currentweek;
+                $currentweek = null;
+                break;
+            }
+            if (preg_match($unitpattern, $line)) {
+                if ($currentweek !== null) {
+                    $weeksbynum[$currentweek['weeknum']] = $currentweek;
+                    $currentweek = null;
+                }
+                $currentunit = core_text::substr($line, 0, 220);
+                $inplanning = true;
+                continue;
+            }
+            if (!$inplanning && empty($units)) {
+                // Allow top-level Semana N headings even if IV. PLANEACIÓN wasn't titled literally.
+                if (stripos($line, 'semana') === 0 || stripos($line, 'week') === 0) {
+                    $inplanning = true;
+                }
+            }
+            if (!$inplanning) {
+                continue;
+            }
+
+            if (preg_match($weekrowpat, $line, $m)) {
+                $wnum = (int) ($m[1] !== '' ? $m[1] : $m[2]);
+                if ($wnum >= 1 && $wnum <= 20) {
+                    if ($currentweek !== null) {
+                        $weeksbynum[$currentweek['weeknum']] = $currentweek;
                     }
-                    $type = core_text::strtolower(trim((string) ($act['type'] ?? 'page')));
-                    if (!in_array($type, $allowedtypes, true)) {
-                        $type = 'page';
+                    $rest = trim((string) $m[3]);
+                    if (!isset($weeksbynum[$wnum])) {
+                        $currentweek = [
+                            'weeknum' => $wnum,
+                            'unit' => $currentunit,
+                            'lines' => $rest !== '' ? [$rest] : [],
+                            'product' => '',
+                            'resources' => '',
+                            'bibliography' => '',
+                        ];
+                    } else {
+                        $currentweek = $weeksbynum[$wnum];
+                        if ($rest !== '') {
+                            $currentweek['lines'][] = $rest;
+                        }
                     }
-                    $actname = trim((string) ($act['name'] ?? ''));
-                    if ($actname === '') {
-                        continue;
+                    continue;
+                }
+            }
+
+            if ($currentweek !== null) {
+                if (preg_match($unitendpat, $line)) {
+                    if (stripos($line, 'PRODUCTOS') !== false) {
+                        $prod = trim((string) preg_replace('/^.*?(?:PRODUCTOS|EVIDENCIAS)\)?\s*[:\-]?\s*/iu', '', $line));
+                        if ($prod !== '') {
+                            $currentweek['product'] = $prod;
+                        }
                     }
-                    $acts[] = [
-                        'type' => $type,
-                        'name' => core_text::substr($actname, 0, 250),
-                        'intro' => (string) ($act['intro'] ?? '<p>' . s($actname) . '</p>'),
-                        'content' => (string) ($act['content'] ?? '<p>' . s($actname) . '</p>'),
-                    ];
-                    if (count($acts) >= 5) {
-                        break;
+                    $currentweek['lines'][] = $line;
+                } else if (stripos($line, 'RECURSOS') === 0) {
+                    $currentweek['resources'] = $line;
+                } else {
+                    $currentweek['lines'][] = $line;
+                }
+            }
+        }
+
+        if ($currentweek !== null) {
+            $weeksbynum[$currentweek['weeknum']] = $currentweek;
+        }
+
+        ksort($weeksbynum);
+        if (count($weeksbynum) < 2) {
+            return [];
+        }
+
+        // Fill unit product / resources metadata onto the unit's start/end weeks.
+        $items = [];
+        $prevunit = null;
+        $weekkeys = array_keys($weeksbynum);
+        $lastweekkey = end($weekkeys);
+
+        foreach ($weeksbynum as $wnum => $wk) {
+            $rawlines = array_values(array_filter($wk['lines'], static function ($l) {
+                return trim($l) !== '' && !preg_match('/^(?:\d+H?|SEMANA|SESI[OÓ]N|HORAS)$/iu', trim($l));
+            }));
+            $firsttopic = $rawlines[0] ?? '';
+            $title = core_text::substr(trim((string) preg_replace('/\b\d+\s*H\.?$/i', '', $firsttopic)), 0, 120);
+            $strategy = '';
+            $stratpat = '/^(?:Presentaci[oó]n|Taller|Resoluci[oó]n|An[aá]lisis|Estudio|Pr[aá]ctica|Exposici[oó]n|Foro)/iu';
+            foreach ($rawlines as $rl) {
+                if (preg_match($stratpat, $rl)) {
+                    $strategy = $rl;
+                    break;
+                }
+            }
+
+            $unitproduct = $wk['product'];
+            $unitbib = $wk['bibliography'];
+            $unitres = $wk['resources'];
+            foreach ($units as $u) {
+                if ($wk['unit'] !== '' && $u['title'] === $wk['unit']) {
+                    if ($unitproduct === '' && $u['product'] !== '') {
+                        $unitproduct = $u['product'];
+                    }
+                    if ($unitbib === '' && $u['bibliography'] !== '') {
+                        $unitbib = $u['bibliography'];
+                    }
+                    if ($unitres === '' && $u['resources'] !== '') {
+                        $unitres = $u['resources'];
                     }
                 }
             }
-            $sections[] = [
-                'name' => core_text::substr($secname, 0, 250),
-                'summary' => (string) ($sec['summary'] ?? ''),
-                'activities' => $acts,
+
+            $isunitstart = ($wk['unit'] !== '' && $wk['unit'] !== $prevunit) || ($wnum === $weekkeys[0]);
+            $nextwnum = $weekkeys[array_search($wnum, $weekkeys, true) + 1] ?? null;
+            $nextunit = $nextwnum !== null ? $weeksbynum[$nextwnum]['unit'] : null;
+            $isunitend = ($wnum === $lastweekkey) || ($wk['unit'] !== '' && $nextunit !== $wk['unit']);
+
+            $prevunit = $wk['unit'];
+            $items[] = [
+                'title' => $title,
+                'unit' => $wk['unit'],
+                'strategy' => $strategy,
+                'topics' => $rawlines,
+                'product' => $isunitend ? $unitproduct : '',
+                'resources' => $unitres,
+                'bibliography' => $unitbib,
+                'is_unit_start' => $isunitstart,
+                'is_unit_end' => $isunitend,
             ];
-            if (count($sections) >= 30) {
-                break;
-            }
         }
 
-        if (empty($sections)) {
-            throw new moodle_exception('erroraiinvalidplan', 'local_coursedesignmauri');
+        return $items;
+    }
+
+    /**
+     * Converts parsed didactic units into section items when individual week rows are absent.
+     *
+     * @param array $units Parsed unit records.
+     * @return array<int, array>
+     */
+    protected static function units_to_section_items(array $units): array {
+        $items = [];
+        foreach (array_values($units) as $idx => $u) {
+            $lines = array_values(array_filter($u['lines'], static function ($l) {
+                return core_text::strlen(trim($l)) > 3;
+            }));
+            $items[] = [
+                'title' => $u['title'],
+                'unit' => $u['title'],
+                'strategy' => '',
+                'topics' => array_slice($lines, 0, 16),
+                'product' => $u['product'],
+                'resources' => $u['resources'],
+                'bibliography' => $u['bibliography'],
+                'is_unit_start' => true,
+                'is_unit_end' => true,
+            ];
+        }
+        return $items;
+    }
+
+    /**
+     * Builds fallback sections when a syllabus uses non-standard headings.
+     *
+     * @param string[] $lines Normalized lines.
+     * @param string $preferredformat 'weeks' or 'units'.
+     * @return array<int, array>
+     */
+    protected static function build_fallback_syllabus_items(array $lines, string $preferredformat): array {
+        $nonempty = array_values(array_filter($lines, static function ($l) {
+            return core_text::strlen($l) > 6;
+        }));
+        $count = ($preferredformat === template_manager::STRUCTURE_WEEKS) ? template_manager::DEFAULT_WEEKS : 4;
+        $chunksize = max(1, (int) ceil(count($nonempty) / $count));
+        $chunks = array_chunk($nonempty, $chunksize);
+        $items = [];
+
+        for ($i = 0; $i < $count; $i++) {
+            $chunk = array_slice($chunks[$i] ?? [], 0, 10);
+            $items[] = [
+                'title' => !empty($chunk[0]) ? core_text::substr($chunk[0], 0, 90) : '',
+                'unit' => '',
+                'strategy' => '',
+                'topics' => $chunk,
+                'product' => ($i === $count - 1) ? get_string('defaultfinalproduct', 'local_coursedesignmauri') : '',
+                'resources' => '',
+                'bibliography' => '',
+                'is_unit_start' => ($i % 4 === 0),
+                'is_unit_end' => (($i + 1) % 4 === 0 || $i === $count - 1),
+            ];
+        }
+        return $items;
+    }
+
+    /**
+     * Extracts General Data, Sumilla, Methodology, Evaluation, and Bibliography from syllabus text.
+     *
+     * @param string[] $lines Normalized lines.
+     * @param string $fulltext Full syllabus plain text.
+     * @param string $coursename Course full name.
+     * @return array{welcome_html: string, general_page_html: string, bibliography: string}
+     */
+    protected static function extract_syllabus_metadata(array $lines, string $fulltext, string $coursename): array {
+        $general = [];
+        $sumilla = '';
+        $competencias = '';
+        $metodologia = '';
+        $evaluacion = '';
+        $bibliografia = '';
+
+        $sectiontext = static function (string $startpat, string $endpat) use ($fulltext): string {
+            $pat = '/' . $startpat . '\s*[:.]?\s*(.{20,3500}?)(?=' . $endpat . '|$)/isu';
+            if (preg_match($pat, $fulltext, $m)) {
+                return trim((string) preg_replace('/\s{2,}/', ' ', $m[1]));
+            }
+            return '';
+        };
+
+        $generalblock = $sectiontext('I\.\s*DATOS\s+GENERALES', '\n(?:II\.|SUMILLA)\b');
+        $sumilla = $sectiontext('II\.\s*SUMILLA', '\n(?:III\.|COMPETENCIAS)\b');
+        $competencias = $sectiontext('III\.\s*COMPETENCIAS', '\n(?:IV\.|PLANEACI[OÓ]N)\b');
+        $metodologia = $sectiontext('V\.\s*METODOLOG[IÍ]A(?:\s+DE\s+LA\s+FORMACI[OÓ]N)?', '\nVI\.\s');
+        $evalendpat = '\n(?:VIII\.|COMPETENCIAS\s+DOCENTES|XI\.)\b';
+        $evaluacion = $sectiontext('VI+\s*\.\s*(?:MATRIZ\s+DE\s+VALORACI[OÓ]N|EVALUACI[OÓ]N)', $evalendpat);
+        $bibliografia = $sectiontext('XI\.\s*BIBLIOGRAF[IÍ]A', '\n(?:XII\.|ANEXOS)\b');
+
+        $welcome = '<p><strong>' . s($coursename) . '</strong></p>';
+        if ($sumilla !== '') {
+            $welcome .= '<p>' . nl2br(s(core_text::substr($sumilla, 0, 1200))) . '</p>';
+        } else {
+            $welcome .= '<p>' . get_string('defaultwelcomebody', 'local_coursedesignmauri') . '</p>';
+        }
+        if ($generalblock !== '') {
+            $welcome .= '<p class="small text-muted mb-1">'
+                . nl2br(s(core_text::substr($generalblock, 0, 600)))
+                . '</p>';
+        }
+        $welcome .= '<p class="mb-0"><em>' . get_string('defaultwelcomehint', 'local_coursedesignmauri') . '</em></p>';
+
+        $generalhtml = '<h3>' . s($coursename) . '</h3>';
+        if ($competencias !== '') {
+            $generalhtml .= '<h4>Competencias</h4><p>' . nl2br(s($competencias)) . '</p>';
+        }
+        if ($metodologia !== '') {
+            $generalhtml .= '<h4>Metodología didáctica</h4><p>' . nl2br(s($metodologia)) . '</p>';
+        }
+        if ($evaluacion !== '') {
+            $generalhtml .= '<h4>Sistema de evaluación y valoración</h4><p>' . nl2br(s($evaluacion)) . '</p>';
+        }
+        if ($bibliografia !== '') {
+            $generalhtml .= '<h4>Bibliografía general</h4><p>' . nl2br(s($bibliografia)) . '</p>';
+        }
+        if ($generalhtml === '<h3>' . s($coursename) . '</h3>') {
+            $generalhtml .= '<p>' . get_string('defaultsyllabusintro', 'local_coursedesignmauri') . '</p>';
         }
 
         return [
-            'format' => $format,
-            'welcome_title' => $welcometitle,
-            'welcome_html' => $welcomehtml,
-            'sections' => $sections,
+            'welcome_html' => $welcome,
+            'general_page_html' => $generalhtml,
+            'bibliography' => $bibliografia,
         ];
     }
 
     /**
-     * Builds the mandatory teacher verification banner HTML displayed at the top of the course.
+     * Builds structured section summary HTML.
      *
+     * @param string $unit Unit header.
+     * @param string $strategy Teaching strategy.
+     * @param string[] $topics Topics extracted from syllabus.
+     * @param string $product Unit product/evidence if ending week.
      * @return string
      */
-    public static function build_verification_notice_html(): string {
-        $text = s(get_string('aiverificationnotice', 'local_coursedesignmauri'));
-        return '<div class="' . self::AI_NOTICE_MARKER . ' alert alert-warning p-3 mb-2" role="alert">'
-            . '<strong>' . $text . '</strong>'
-            . '</div>';
+    protected static function build_section_summary_html(
+        string $unit,
+        string $strategy,
+        array $topics,
+        string $product
+    ): string {
+        $html = '';
+        if ($unit !== '') {
+            $html .= '<p><strong>' . s($unit) . '</strong></p>';
+        }
+        if ($strategy !== '') {
+            $html .= '<p><em>Estrategia didáctica:</em> ' . s($strategy) . '</p>';
+        }
+        $clean = array_values(array_filter(array_map('trim', $topics), static function ($l) {
+            return core_text::strlen($l) > 4;
+        }));
+        if (!empty($clean)) {
+            $html .= '<ul>';
+            foreach (array_slice($clean, 0, 8) as $t) {
+                $html .= '<li>' . s(core_text::substr($t, 0, 220)) . '</li>';
+            }
+            $html .= '</ul>';
+        }
+        if ($product !== '') {
+            $html .= '<p><strong>Producto / Evidencia:</strong> ' . s($product) . '</p>';
+        }
+        return $html;
     }
 
     /**
-     * Creates a core Moodle module (page, forum, assign, label) inside the target section.
+     * Builds full Study Guide HTML for a mod_page resource.
+     *
+     * @param string $secname Section title.
+     * @param string $unit Parent unit title.
+     * @param string $strategy Strategy text.
+     * @param string[] $topics Syllabus topics.
+     * @param string $product Expected product/evidence.
+     * @param string $biblio Bibliography excerpt.
+     * @return string
+     */
+    protected static function build_study_guide_html(
+        string $secname,
+        string $unit,
+        string $strategy,
+        array $topics,
+        string $product,
+        string $biblio
+    ): string {
+        $html = '<h3>' . s($secname) . '</h3>';
+        if ($unit !== '') {
+            $html .= '<p><strong>Unidad:</strong> ' . s($unit) . '</p>';
+        }
+        if ($strategy !== '') {
+            $html .= '<p><strong>Metodología / Estrategia:</strong> ' . s($strategy) . '</p>';
+        }
+        $html .= '<h4>Contenidos temáticos del sílabo</h4><ul>';
+        foreach (array_slice($topics, 0, 12) as $t) {
+            if (core_text::strlen(trim($t)) > 3) {
+                $html .= '<li>' . s($t) . '</li>';
+            }
+        }
+        $html .= '</ul>';
+        if ($product !== '') {
+            $html .= '<h4>Producto / Evidencia de aprendizaje</h4><p>' . s($product) . '</p>';
+        }
+        if ($biblio !== '') {
+            $html .= '<h4>Referencias bibliográficas</h4><p>' . nl2br(s(core_text::substr($biblio, 0, 700))) . '</p>';
+        }
+        return $html;
+    }
+
+    /**
+     * Builds complete activities & resources plan (PPTX, Study Guide, Forum, Assignment) per section.
+     *
+     * @param string $coursename Course full name.
+     * @param int $secnum Section number.
+     * @param int $totalitems Total sections count.
+     * @param string $secname Section title.
+     * @param string $unit Parent unit title.
+     * @param string $strategy Teaching strategy.
+     * @param string[] $topics Topics for this section.
+     * @param string $product Unit deliverable/product.
+     * @param string $resourcesnote Syllabus resources line.
+     * @param string $biblio Bibliography excerpt.
+     * @param array $metadata Course-wide metadata.
+     * @param bool $isunitstart Whether section starts a unit.
+     * @param bool $isunitend Whether section ends a unit.
+     * @return array
+     */
+    protected static function build_section_activities_plan(
+        string $coursename,
+        int $secnum,
+        int $totalitems,
+        string $secname,
+        string $unit,
+        string $strategy,
+        array $topics,
+        string $product,
+        string $resourcesnote,
+        string $biblio,
+        array $metadata,
+        bool $isunitstart,
+        bool $isunitend
+    ): array {
+        $activities = [];
+
+        // 1. Downloadable PowerPoint presentation (.pptx) with structured slides.
+        $cleanbullets = array_values(array_filter(array_map('trim', $topics), static function ($l) {
+            return core_text::strlen($l) > 4;
+        }));
+        if (empty($cleanbullets)) {
+            $cleanbullets = [$secname];
+        }
+        $slides = [
+            [
+                'type' => 'cover',
+                'subtitle' => $unit !== '' ? $unit : $coursename,
+                'title' => $secname,
+                'footer' => $coursename,
+            ],
+            [
+                'type' => 'content',
+                'title' => get_string('pptxslidepurpose', 'local_coursedesignmauri'),
+                'subtitle' => $unit !== '' ? $unit : $secname,
+                'bullets' => array_merge(
+                    $strategy !== '' ? ["Estrategia didáctica: {$strategy}"] : [],
+                    array_slice($cleanbullets, 0, 4)
+                ),
+                'footer' => $secname,
+            ],
+            [
+                'type' => 'content',
+                'title' => get_string('pptxslidecontents', 'local_coursedesignmauri'),
+                'subtitle' => $secname,
+                'bullets' => array_slice($cleanbullets, 0, 7),
+                'footer' => $coursename,
+            ],
+            [
+                'type' => 'content',
+                'title' => get_string('pptxslideactivity', 'local_coursedesignmauri'),
+                'subtitle' => $product !== '' ? $product : get_string('defaultactivitysubtitle', 'local_coursedesignmauri'),
+                'bullets' => array_filter([
+                    $product !== ''
+                        ? "Evidencia / Producto: {$product}"
+                        : 'Participa en las actividades prácticas y foros de la semana.',
+                    $resourcesnote !== '' ? $resourcesnote : '',
+                    $biblio !== '' ? 'Bibliografía: ' . core_text::substr($biblio, 0, 180) : '',
+                ]),
+                'footer' => $coursename,
+            ],
+        ];
+        $pptfilename = 'Presentacion_S' . str_pad((string) $secnum, 2, '0', STR_PAD_LEFT) . '.pptx';
+        $activities[] = [
+            'type' => 'pptx',
+            'name' => get_string('pptxresourcetitle', 'local_coursedesignmauri', $secname),
+            'intro' => '<p>' . s(get_string('pptxresourceintro', 'local_coursedesignmauri', $secname)) . '</p>',
+            'filename' => $pptfilename,
+            'coursename' => $coursename,
+            'sectiontitle' => $secname,
+            'slides' => $slides,
+        ];
+
+        // 2. Detailed Study Guide (mod_page).
+        $activities[] = [
+            'type' => 'page',
+            'name' => get_string('aifallbackpagetitle', 'local_coursedesignmauri', $secname),
+            'intro' => '<p>' . s($secname) . '</p>',
+            'content' => self::build_study_guide_html($secname, $unit, $strategy, $cleanbullets, $product, $biblio),
+        ];
+
+        // 3. Forum activity when syllabus mentions forum/discussion/dialog or at unit start.
+        $joined = core_text::strtolower($strategy . ' ' . $resourcesnote . ' ' . implode(' ', $cleanbullets));
+        $wantsforum = $isunitstart
+            || strpos($joined, 'foro') !== false
+            || strpos($joined, 'debate') !== false
+            || strpos($joined, 'dialogada') !== false
+            || strpos($joined, 'responsabilidad social') !== false;
+        if ($wantsforum) {
+            $topicfocus = $cleanbullets[0] ?? $secname;
+            $forumtitle = get_string('aiforumtitle', 'local_coursedesignmauri', $secname);
+            $forumintro = '<p>' . s(get_string('aiforumintro', 'local_coursedesignmauri', $topicfocus)) . '</p>';
+            if ($unit !== '') {
+                $forumintro .= '<p><strong>' . s($unit) . '</strong></p>';
+            }
+            $activities[] = [
+                'type' => 'forum',
+                'name' => core_text::substr($forumtitle, 0, 240),
+                'intro' => $forumintro,
+                'content' => '',
+            ];
+        }
+
+        // 4. Assignment / Practice / Evaluation activity when syllabus indicates practice, workshop, case, or exam.
+        $wantstask = $isunitend
+            || $product !== ''
+            || strpos($joined, 'taller') !== false
+            || strpos($joined, 'ejercicio') !== false
+            || strpos($joined, 'caso') !== false
+            || strpos($joined, 'práctica') !== false
+            || strpos($joined, 'practica') !== false
+            || strpos($joined, 'examen') !== false
+            || strpos($joined, 'evaluaci') !== false
+            || strpos($joined, 'informe') !== false
+            || strpos($joined, 'investigaci') !== false;
+        if ($wantstask) {
+            $tasklabel = $product !== '' ? $product : $secname;
+            $tasktitle = get_string('aiassigntitle', 'local_coursedesignmauri', core_text::substr($tasklabel, 0, 180));
+            $taskintro = '<p>' . s(get_string('aiassignintro', 'local_coursedesignmauri', $secname)) . '</p>';
+            if ($strategy !== '') {
+                $taskintro .= '<p><strong>Actividad del sílabo:</strong> ' . s($strategy) . '</p>';
+            }
+            if ($product !== '') {
+                $taskintro .= '<p><strong>Producto / Evidencia requerida:</strong> ' . s($product) . '</p>';
+            }
+            $activities[] = [
+                'type' => 'assign',
+                'name' => core_text::substr($tasktitle, 0, 240),
+                'intro' => $taskintro,
+                'content' => '',
+            ];
+        }
+
+        return $activities;
+    }
+
+    /**
+     * Creates a core Moodle module (page, forum, assign, label, or pptx resource) inside a section.
      *
      * @param stdClass $course Course record.
      * @param int $sectionnum Section number.
      * @param array $act Normalized activity definition.
      * @param array $modules Map of module name -> module ID.
-     * @return int|null Created course module ID, or null if module unavailable.
+     * @return int|null Created course module ID, or null if unavailable.
      */
     public static function create_section_activity(stdClass $course, int $sectionnum, array $act, array $modules): ?int {
+        global $CFG, $USER;
+
         $type = $act['type'];
+        if ($type === 'pptx') {
+            return self::create_pptx_resource_activity($course, $sectionnum, $act, $modules);
+        }
+
         if (empty($modules[$type])) {
             return null;
         }
@@ -581,13 +1420,13 @@ class ai_course_builder {
         $moduleinfo->section = $sectionnum;
         $moduleinfo->visible = 1;
         $moduleinfo->visibleoncoursepage = 1;
-        $moduleinfo->name = $act['name'];
+        $moduleinfo->name = core_text::substr((string) $act['name'], 0, 245);
         $moduleinfo->introeditor = [
-            'text' => $act['intro'] !== '' ? $act['intro'] : '<p>' . s($act['name']) . '</p>',
+            'text' => !empty($act['intro']) ? $act['intro'] : '<p>' . s($act['name']) . '</p>',
             'format' => FORMAT_HTML,
             'itemid' => 0,
         ];
-        $moduleinfo->showdescription = ($type === 'label') ? 1 : 0;
+        $moduleinfo->showdescription = ($type === 'label' || $type === 'forum') ? 1 : 0;
         $moduleinfo->cmidnumber = '';
         $moduleinfo->groupmode = 0;
         $moduleinfo->groupingid = 0;
@@ -595,7 +1434,7 @@ class ai_course_builder {
 
         if ($type === 'page') {
             $moduleinfo->page = [
-                'text' => $act['content'] !== '' ? $act['content'] : $moduleinfo->introeditor['text'],
+                'text' => !empty($act['content']) ? $act['content'] : $moduleinfo->introeditor['text'],
                 'format' => FORMAT_HTML,
                 'itemid' => 0,
             ];
@@ -639,7 +1478,6 @@ class ai_course_builder {
             $moduleinfo->assignfeedback_comments_enabled = 1;
         }
 
-        $created = null;
         try {
             $created = add_moduleinfo($moduleinfo, $course);
             return (int) $created->coursemodule;
@@ -654,206 +1492,82 @@ class ai_course_builder {
     }
 
     /**
-     * Parses syllabus text locally into a complete structured course blueprint and YachAI
-     * section generation prompts.
+     * Generates a downloadable .pptx presentation file and stores it as a mod_resource.
      *
      * @param stdClass $course Course record.
-     * @param string $syllabustext Extracted syllabus plain text.
-     * @param string $preferredformat Preferred fallback format ('weeks' or 'units').
-     * @return array{format: string, welcome_title: string, welcome_html: string, sections: array}
+     * @param int $sectionnum Section number.
+     * @param array $act Activity specification with slides.
+     * @param array $modules Map of module name -> ID.
+     * @return int|null Created course module ID, or null if skipped.
      */
-    public static function parse_syllabus_to_yachai_plan(
+    protected static function create_pptx_resource_activity(
         stdClass $course,
-        string $syllabustext,
-        string $preferredformat = template_manager::STRUCTURE_WEEKS
-    ): array {
-        $coursename = format_string($course->fullname);
-        $lines = preg_split("/\r\n|\r|\n/", $syllabustext) ?: [];
+        int $sectionnum,
+        array $act,
+        array $modules
+    ): ?int {
+        global $USER;
 
-        $unitpattern = '/^(?:UNIDAD(?:\s+DID[AÁ]CTICA|\s+DE\s+APRENDIZAJE)?\s*'
-            . '(?:[IVXLCDM]+|\d+)|[IVXLCDM]+\.\s*UNIDAD\b|(?:PRIMERA|SEGUNDA|TERCERA|CUARTA|QUINTA|SEXTA)\s+UNIDAD|'
-            . 'M[OÓ]DULO\s+(?:[IVXLCDM]+|\d+)|UNIT\s+\d+)\b[:.\-\s]*(.*)$/iu';
-        $weekpattern = '/^(?:SEMANA\s*\d+|SESI[OÓ]N\s*\d+|WEEK\s*\d+)\b[:.\-\s]*(.*)$/iu';
-
-        $unitblocks = self::collect_syllabus_blocks($lines, $unitpattern);
-        $weekblocks = self::collect_syllabus_blocks($lines, $weekpattern);
-
-        $useweeks = false;
-        if ($preferredformat === template_manager::STRUCTURE_WEEKS && count($weekblocks) >= 2) {
-            $chosen = $weekblocks;
-            $useweeks = true;
-        } else if (count($unitblocks) >= 2) {
-            $chosen = $unitblocks;
-            $useweeks = false;
-        } else if (count($weekblocks) >= 2) {
-            $chosen = $weekblocks;
-            $useweeks = true;
-        } else {
-            $chosen = self::build_fallback_syllabus_blocks($lines, $preferredformat);
-            $useweeks = ($preferredformat === template_manager::STRUCTURE_WEEKS);
+        if (empty($modules['resource']) || empty($USER->id)) {
+            return null;
         }
 
-        if (count($chosen) > 17) {
-            $chosen = array_slice($chosen, 0, 17);
+        $tmppath = pptx_generator::create_pptx_temp_file(
+            (string) ($act['coursename'] ?? $course->fullname),
+            (string) ($act['sectiontitle'] ?? $act['name']),
+            (array) ($act['slides'] ?? [])
+        );
+        if ($tmppath === null || !file_exists($tmppath)) {
+            return null;
         }
 
-        $welcomehtml = self::extract_syllabus_welcome_html($syllabustext, $coursename);
-        $sections = [];
-        foreach (array_values($chosen) as $idx => $block) {
-            $num = $idx + 1;
-            $rawtitle = trim((string) $block['title']);
-            $bodylines = array_slice($block['lines'], 0, 18);
-            $topicsplain = implode("\n", $bodylines);
-            $summaryhtml = self::format_topics_summary_html($bodylines);
+        try {
+            $draftitemid = file_get_unused_draft_itemid();
+            $usercontext = context_user::instance($USER->id);
+            $fs = get_file_storage();
+            $fs->create_file_from_pathname([
+                'contextid' => $usercontext->id,
+                'component' => 'user',
+                'filearea' => 'draft',
+                'itemid' => $draftitemid,
+                'filepath' => '/',
+                'filename' => (string) ($act['filename'] ?? 'Presentacion.pptx'),
+            ], $tmppath);
 
-            $prefix = $useweeks
-                ? get_string('weeklabel', 'local_coursedesignmauri', $num)
-                : get_string('unitlabel', 'local_coursedesignmauri', $num);
-            $secname = $rawtitle !== '' ? $rawtitle : $prefix;
-            if (core_text::strlen($secname) > 200) {
-                $secname = core_text::substr($secname, 0, 200);
-            }
-
-            $topicexcerpt = core_text::substr($topicsplain !== '' ? $topicsplain : $secname, 0, 900);
-            $prompt = "Para el curso \"{$coursename}\", diseña un recurso educativo completo y bien estructurado "
-                . "correspondiente a \"{$secname}\" basado en este contenido del sílabo:\n{$topicexcerpt}\n"
-                . "Incluye propósito de aprendizaje, explicación conceptual clara, ejemplos aplicados y una actividad práctica.";
-
-            $sections[] = [
-                'name' => $secname,
-                'summary' => $summaryhtml,
-                'prompt' => $prompt,
-                'fallbackname' => get_string('aifallbackpagetitle', 'local_coursedesignmauri', $secname),
-                'fallbackintro' => $summaryhtml !== '' ? $summaryhtml : '<p>' . s($secname) . '</p>',
-                'fallbackcontent' => '<h3>' . s($secname) . '</h3>' . $summaryhtml,
+            $moduleinfo = new stdClass();
+            $moduleinfo->modulename = 'resource';
+            $moduleinfo->module = (int) $modules['resource'];
+            $moduleinfo->course = $course->id;
+            $moduleinfo->section = $sectionnum;
+            $moduleinfo->visible = 1;
+            $moduleinfo->visibleoncoursepage = 1;
+            $moduleinfo->name = core_text::substr((string) $act['name'], 0, 245);
+            $moduleinfo->introeditor = [
+                'text' => (string) ($act['intro'] ?? ''),
+                'format' => FORMAT_HTML,
+                'itemid' => 0,
             ];
+            $moduleinfo->showdescription = 1;
+            $moduleinfo->files = $draftitemid;
+            $moduleinfo->display = defined('RESOURCELIB_DISPLAY_AUTO') ? RESOURCELIB_DISPLAY_AUTO : 0;
+            $moduleinfo->printintro = 1;
+            $moduleinfo->showsize = 1;
+            $moduleinfo->showtype = 1;
+            $moduleinfo->showdate = 0;
+            $moduleinfo->filterfiles = 0;
+            $moduleinfo->popupwidth = 620;
+            $moduleinfo->popupheight = 450;
+            $moduleinfo->cmidnumber = '';
+            $moduleinfo->groupmode = 0;
+            $moduleinfo->groupingid = 0;
+            $moduleinfo->completion = 0;
+
+            $created = add_moduleinfo($moduleinfo, $course);
+            return (int) $created->coursemodule;
+        } catch (\Throwable $e) {
+            return null;
+        } finally {
+            @unlink($tmppath);
         }
-
-        return [
-            'format' => $useweeks ? 'weeks' : 'topics',
-            'welcome_title' => get_string('defaultwelcometitle', 'local_coursedesignmauri'),
-            'welcome_html' => $welcomehtml,
-            'sections' => $sections,
-        ];
-    }
-
-    /**
-     * Groups syllabus lines starting at each matching section heading.
-     *
-     * @param string[] $lines Syllabus lines.
-     * @param string $pattern Regex matching a unit/week heading.
-     * @return array<int, array{title: string, lines: string[]}>
-     */
-    protected static function collect_syllabus_blocks(array $lines, string $pattern): array {
-        $blocks = [];
-        $current = null;
-        $stoppattern = '/^(?:V+|VI+|VII+|VIII+|IX|X)?\.?\s*'
-            . '(?:ESTRATEGIAS\s+METODOL|SISTEMA\s+DE\s+EVALUACI|REFERENCIAS\s+BIBLIOGR|BIBLIOGRAF[IÍ]A|ANEXOS)\b/iu';
-
-        foreach ($lines as $rawline) {
-            $line = trim((string) $rawline);
-            if ($line === '') {
-                continue;
-            }
-            if ($current !== null && preg_match($stoppattern, $line)) {
-                $blocks[] = $current;
-                $current = null;
-                break;
-            }
-            if (preg_match($pattern, $line, $m)) {
-                if ($current !== null) {
-                    $blocks[] = $current;
-                }
-                $cleanhead = trim((string) preg_replace('/\s{2,}/', ' ', $line));
-                if (core_text::strlen($cleanhead) < 4 && !empty($m[1])) {
-                    $cleanhead = trim((string) $m[1]);
-                }
-                $current = [
-                    'title' => $cleanhead,
-                    'lines' => [],
-                ];
-                continue;
-            }
-            if ($current !== null) {
-                $current['lines'][] = $line;
-            }
-        }
-
-        if ($current !== null) {
-            $blocks[] = $current;
-        }
-
-        return $blocks;
-    }
-
-    /**
-     * Builds fallback section blocks evenly from syllabus lines when explicit Unit/Week headers are absent.
-     *
-     * @param string[] $lines Syllabus lines.
-     * @param string $preferredformat Preferred format ('weeks' or 'units').
-     * @return array<int, array{title: string, lines: string[]}>
-     */
-    protected static function build_fallback_syllabus_blocks(array $lines, string $preferredformat): array {
-        $nonempty = array_values(array_filter(array_map('trim', $lines), static function ($l) {
-            return core_text::strlen($l) > 3;
-        }));
-        $count = ($preferredformat === template_manager::STRUCTURE_UNITS) ? template_manager::DEFAULT_UNITS : 4;
-        $chunksize = max(1, (int) ceil(count($nonempty) / $count));
-        $chunks = array_chunk($nonempty, $chunksize);
-        $blocks = [];
-
-        for ($i = 0; $i < $count; $i++) {
-            $chunk = $chunks[$i] ?? [];
-            $prefix = ($preferredformat === template_manager::STRUCTURE_WEEKS)
-                ? get_string('weeklabel', 'local_coursedesignmauri', $i + 1)
-                : get_string('unitlabel', 'local_coursedesignmauri', $i + 1);
-            $blocks[] = [
-                'title' => $prefix,
-                'lines' => array_slice($chunk, 0, 12),
-            ];
-        }
-
-        return $blocks;
-    }
-
-    /**
-     * Formats extracted topic lines into an HTML list/paragraph summary for a course section.
-     *
-     * @param string[] $lines Topic lines.
-     * @return string
-     */
-    protected static function format_topics_summary_html(array $lines): string {
-        $clean = array_values(array_filter(array_map('trim', $lines), static function ($l) {
-            return core_text::strlen($l) > 3;
-        }));
-        if (empty($clean)) {
-            return '';
-        }
-
-        $items = '';
-        foreach (array_slice($clean, 0, 8) as $line) {
-            $items .= '<li>' . s(core_text::substr($line, 0, 220)) . '</li>';
-        }
-        return '<ul>' . $items . '</ul>';
-    }
-
-    /**
-     * Builds an introductory welcome message using Sumilla / Objetivo / Competencia if present in the syllabus.
-     *
-     * @param string $syllabustext Syllabus plain text.
-     * @param string $coursename Course full name.
-     * @return string
-     */
-    protected static function extract_syllabus_welcome_html(string $syllabustext, string $coursename): string {
-        $pattern = '/(?:SUMILLA|DESCRIPCI[OÓ]N\s+GENERAL|COMPETENCIA\s+GENERAL)\s*[:.]?\s*'
-            . '(.{40,900}?)(?:\n[IVX]+\.\s|\nCOMPETENCI|\nUNIDAD\b|$)/is';
-        if (preg_match($pattern, $syllabustext, $m)) {
-            $excerpt = trim((string) preg_replace('/\s+/', ' ', $m[1]));
-            if ($excerpt !== '') {
-                return '<p><strong>' . s($coursename) . ':</strong> ' . s($excerpt) . '</p>'
-                    . '<p class="mb-0"><em>' . get_string('defaultwelcomehint', 'local_coursedesignmauri') . '</em></p>';
-            }
-        }
-        return template_manager::get_default_welcome_html();
     }
 }

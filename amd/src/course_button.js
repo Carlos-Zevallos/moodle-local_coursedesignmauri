@@ -392,33 +392,12 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
             const stepsEl = document.getElementById('local-cdm-yachai-steps');
             const doneBtn = document.getElementById('local-cdm-yachai-done-btn');
             const total = cfg.jobs.length;
-            let createdCount = 0;
+            let createdCount = Number(cfg.initialActivities || 0);
 
             const waitMs = function(ms) {
                 return new Promise(function(resolve) {
                     window.setTimeout(resolve, ms);
                 });
-            };
-
-            const createFallback = async function(job) {
-                const fd = new FormData();
-                fd.append('courseid', String(cfg.courseId));
-                fd.append('sectionnum', String(job.sectionnum));
-                fd.append('name', job.fallbackname || job.sectionname);
-                fd.append('intro', job.fallbackintro || '');
-                fd.append('content', job.fallbackcontent || '');
-                fd.append('sesskey', cfg.sesskey);
-                try {
-                    const resp = await window.fetch(cfg.fallbackUrl, {
-                        method: 'POST',
-                        body: fd,
-                        credentials: 'same-origin'
-                    });
-                    const json = await resp.json();
-                    return Boolean(json && json.ok);
-                } catch (err) {
-                    return false;
-                }
             };
 
             for (let i = 0; i < total; i++) {
@@ -436,7 +415,7 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
                 }
 
                 let ok = false;
-                let usedFallback = false;
+                let errmsg = '';
                 try {
                     const start = await Ajax.call([{
                         methodname: 'local_yachai_start_activity_job',
@@ -488,8 +467,25 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
                     }
                     ok = true;
                 } catch (err) {
-                    usedFallback = true;
-                    ok = await createFallback(job);
+                    errmsg = (err && err.message) ? String(err.message) : '';
+                    if (createdCount === 0 && cfg.fallbackUrl && job.fallbackname) {
+                        const fd = new FormData();
+                        fd.append('courseid', String(cfg.courseId));
+                        fd.append('sectionnum', String(job.sectionnum));
+                        fd.append('name', job.fallbackname);
+                        fd.append('intro', job.fallbackintro || '');
+                        fd.append('content', job.fallbackcontent || '');
+                        fd.append('sesskey', cfg.sesskey);
+                        try {
+                            await window.fetch(cfg.fallbackUrl, {
+                                method: 'POST',
+                                body: fd,
+                                credentials: 'same-origin'
+                            });
+                        } catch (ignore) {
+                            // Keep going smoothly.
+                        }
+                    }
                 }
 
                 if (ok) {
@@ -499,10 +495,10 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
                 if (li && li.lastChild) {
                     li.lastChild.className = ok
                         ? 'badge badge-success bg-success text-white'
-                        : 'badge badge-warning bg-warning text-dark';
-                    li.lastChild.textContent = usedFallback
-                        ? (cfg.fallbackLabel || 'OK')
-                        : (cfg.doneLabel || 'OK');
+                        : 'badge badge-secondary bg-secondary text-white';
+                    li.lastChild.textContent = ok
+                        ? (cfg.doneLabel || 'OK')
+                        : (cfg.fallbackLabel || 'OK') + (errmsg ? ' (' + errmsg.slice(0, 60) + ')' : '');
                 }
 
                 const pct = Math.round(((i + 1) / Math.max(1, total)) * 100);

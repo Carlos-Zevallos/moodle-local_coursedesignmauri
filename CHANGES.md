@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.6 (2026-12-17)
+- Upgraded PDF syllabus extraction (`ToUnicode` CMap + hex/TJ decoding + baseline Y-coordinate line reconstruction, up to 120,000 chars) so 17-week / multi-unit university syllabi parse completely without cutting off sections.
+- Added pure-PHP PowerPoint `.pptx` generator (`pptx_generator`) creating downloadable slide decks (`Presentación PPT`) for every week/unit.
+- Automatically creates complete syllabus-grounded resources and activities in every section: Study Guides (`mod_page`), Academic Forums (`mod_forum`), Assignments/Workshops/Exams (`mod_assign`), and Methodology/Evaluation/Bibliography in General.
+
 ## 1.6.5 (2026-12-17)
 - Added native integration and detection for **YachAI (`local_yachai`)** alongside Moodle Core AI (`\core_ai\manager`), automatically respecting site configuration (`apiurl`, `apikey`, course blocklist) and the single-teacher (`<= 1`) visibility rule.
 - Added section-by-section YachAI activity orchestration with live progress UI (`runYachaiCourseJobs`), syllabus-based fallback (`ai_fallback.php`), and the mandatory teacher verification banner.
