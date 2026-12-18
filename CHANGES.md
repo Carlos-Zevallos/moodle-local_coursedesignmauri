@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.5 (2026-12-18)
+- Fixed PowerPoint (`.pptx`) OOXML structure in `pptx_generator` so generated slides open cleanly in Microsoft 365 PowerPoint without content-repair warnings or open failures (`<p:txStyles>`, `<p:defaultTextStyle>`, 3-entry `<a:fmtScheme>`, `ppt/presProps.xml`, `ppt/viewProps.xml`, `ppt/tableStyles.xml`, `<a:endParaRPr>`, UTF-8 / control-char sanitization, and `ZipArchive::close()` validation).
+- Enforced `sortorder = 1` and sanitized filenames when storing or updating `.pptx` `mod_resource` files.
+- Added `template_manager::repair_existing_pptx_resources()` (`db/upgrade.php` `2026121800`) to automatically repair existing `.pptx` resources across courses during upgrade.
+
 ## 1.7.4 (2026-12-17)
 - Moodle Plugin Submission Guidelines compliance release:
   - Replaced all remaining hardcoded UI strings in `classes/ai_course_builder.php` and `amd/src/course_button.js` with `get_string()` language keys in `lang/en/` and `lang/es/`, and updated English strings to follow Moodle sentence-case style.

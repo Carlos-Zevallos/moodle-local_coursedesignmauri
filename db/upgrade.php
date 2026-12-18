@@ -43,5 +43,9 @@ function xmldb_local_coursedesignmauri_upgrade(int $oldversion): bool {
         \local_coursedesignmauri\template_manager::convert_fixed_logos_to_editable();
         upgrade_plugin_savepoint(true, 2026121710, 'local', 'coursedesignmauri');
     }
+    if ($oldversion < 2026121800) {
+        \local_coursedesignmauri\template_manager::repair_existing_pptx_resources();
+        upgrade_plugin_savepoint(true, 2026121800, 'local', 'coursedesignmauri');
+    }
     return true;
 }
